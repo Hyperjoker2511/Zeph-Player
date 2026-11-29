@@ -2,7 +2,7 @@
 
 # Zeph Player
 
-A Material 3 video & music player for Android TV — local files, network shares, and DLNA. No sign-in, no ads, no Google Play Services. Built for the big screen, and for the 2 GB Jio set-top box.
+A Material 3 video & music player for Android TV — local files, network shares, and DLNA. No sign-in, no ads, no Google Play Services. Built for the big screen. It works on any size TV — the layout is responsive, never hard-coded to 1920×1080.
 
 - **Package:** `com.playbox.tv` — version 2.0.0 (versionCode 30), minSdk 26, targetSdk 36
 - **License:** MIT (see `LICENSE`)
@@ -31,7 +31,7 @@ A Material 3 video & music player for Android TV — local files, network shares
 - **Now Playing** — slide-up full screen with a live audio visualizer, sleep timer, queue, repeat and shuffle, and per-track volume.
 - **Player** — full-screen video with the transport, speed, subtitles, audio tracks, aspect and the full VLC settings in the gear menu. Resume works per file; subtitles from external `.srt` / `.vtt` / `.ass` files or embedded tracks.
 
-Everything runs on Material 3 motion — fade-through screen changes, rising cards, a compact left rail on TV and phone alike. The UI targets 60 fps on the 2 GB box: transform/opacity-only animations, no live blur over video.
+Everything runs on Material 3 motion — fade-through screen changes, rising cards, a compact left rail on TV and phone alike. The UI targets 60 fps: transform/opacity-only animations, no live blur over video.
 
 ## Screenshots
 
@@ -64,20 +64,16 @@ Everything runs on Material 3 motion — fade-through screen changes, rising car
 
 ## Install
 
-Get the APK from the [Releases](../../releases) page. Pick the one for your device (most phones and the Jio TV are **arm64**):
+Get the APK from the [Releases](../../releases) page. Pick the one for your device (most phones are **arm64**):
 
 | APK | For | Size |
 | --- | --- | --- |
-| `app-arm64-v8a-release.apk` | 64-bit ARM — most phones, Jio STB | ~57 MB |
+| `app-arm64-v8a-release.apk` | 64-bit ARM — most phones | ~57 MB |
 | `app-armeabi-v7a-release.apk` | 32-bit ARM — older phones | ~41 MB |
 | `app-x86_64-release.apk` | 64-bit Intel | ~63 MB |
 | `app-x86-release.apk` | 32-bit Intel | ~51 MB |
 
 All splits are signed, zipaligned and 16 KB page-aligned, so one build works on both 4 KB and 16 KB page-size devices.
-
-## Jio Store
-
-This app is built for the Jio App Store (developer.jio.com). It targets the Jio STB (JMSD200A, Android 11, 2 GB RAM) and works on any size TV — the layout is responsive, never hard-coded to 1920×1080. No Google Play Services, no ads, no sign-in.
 
 ## Build on your PC (Android Studio)
 
@@ -107,4 +103,4 @@ GitHub Actions also builds the signed release: unit tests run on every push, and
 
 **2.0.0 (in progress)** — a full Material 3 rebuild of the app, one patch at a time with a CI test after each. Done so far: the shell (compact rail, Roboto Flex, M3 motion), Home, Video + Audio, Browse, Playlists + Now Playing, and Search. Still to come in 2.0.0: the Player and Settings.
 
-Still open: HDMI audio passthrough, and the 24-hour stability / CPU check on the Jio box.
+Still open: HDMI audio passthrough.
