@@ -224,15 +224,6 @@ private fun appScreenTransition(initial: AppScreen, target: AppScreen, reduceMot
     }
 }
 
-/** Tab order for the slide direction (2.0.0 rail order): Home 0,
- * Video 1, Audio 2, Browse 3, Playlists 4, Settings 5, Search 6.
- * Positive = forward (the new screen slides in from the right),
- * negative = back, zero = same tab. (unit-tested) */
-internal fun tabSlideDirection(from: Tab, to: Tab): Int {
-    val order = listOf(Tab.Home, Tab.Video, Tab.Audio, Tab.Browse, Tab.Playlists, Tab.Settings, Tab.Search)
-    return (order.indexOf(to) - order.indexOf(from)).coerceIn(-1, 1)
-}
-
 /** 2.1.0 (audit N32, bounded form): an open item survives process
  * death. VideoItem is five plain fields, so a list saver round-trips
  * it — the path above all, which is the item's identity everywhere. */
@@ -920,7 +911,11 @@ private fun PlayBoxApp() {
                                 tab = t
                             },
                             onSearch = { tab = Tab.Search },
-                            selectedTabFocus = railTabFocus
+                            selectedTabFocus = railTabFocus,
+                            // 2.1.1 (nav pass, E4): while Details is open,
+                            // the Left bridge must not fire — it would jump
+                            // focus to the rail behind the overlay.
+                            detailsOpen = details != null
                         ) {
                             Box(modifier = Modifier.fillMaxSize()) {
                                 AnimatedContent(
