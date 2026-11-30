@@ -66,6 +66,7 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.withContext
 import kotlinx.coroutines.withTimeoutOrNull
 import java.io.File
@@ -268,7 +269,7 @@ private fun M3BrowseRoot(
     }
     var pickerError by remember { mutableStateOf<String?>(null) }
     val firstCardFocus = remember { FocusRequester() }
-    LaunchedEffect(Unit) { firstCardFocus.requestFocus() }
+    LaunchedEffect(Unit) { delay(150); firstCardFocus.requestFocus() }
 
     BoxWithConstraints(modifier = Modifier.fillMaxSize()) {
         val cols = if (maxWidth >= 700.dp) 3 else 1
