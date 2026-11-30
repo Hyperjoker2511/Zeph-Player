@@ -52,6 +52,7 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import kotlinx.coroutines.delay
 
 // Patch 5 (2.0.0 rebuild): the design's Playlists screen — a 4-col
 // grid of playlist cards (2×2 collage art, name, N songs · total
@@ -89,7 +90,7 @@ internal fun M3PlaylistsScreen(
     // M15 (2.0.1): autofocus on entry — the "New playlist"
     // button is the first focusable.
     val firstFocus = remember { FocusRequester() }
-    LaunchedEffect(Unit) { runCatching { firstFocus.requestFocus() } }
+    LaunchedEffect(Unit) { delay(150); runCatching { firstFocus.requestFocus() } }
 
     Column(modifier = Modifier.fillMaxSize().padding(horizontal = 24.dp)) {
         Spacer(modifier = Modifier.height(20.dp))
