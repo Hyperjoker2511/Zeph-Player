@@ -445,11 +445,14 @@ internal fun M3NowPlayingScreen(
     var lastSavedMs by remember { mutableStateOf(0L) }
     // M16 (2.0.1): D-pad autofocus — focus lands on the play/pause
     // Fab when Now Playing opens and on track change (see the
-    // LaunchedEffect(item.path) below). The Fab is a Material 3
-    // FloatingActionButton, so it shows the default M3 focus state
-    // layer, not the zephFocus ring — the Fab does not expose an
-    // interaction source to wire the ring to.
+    // LaunchedEffect(item.path) below).
+    // 2.1.1 (nav pass, E2): the Fab now carries the zephFocus ring.
+    // The comment used to say the Fab "does not expose an interaction
+    // source to wire the ring to" — it does: FloatingActionButton
+    // takes an interactionSource parameter, and the same source drives
+    // the zephFocus ring below, so focus is visible from the couch.
     val playPauseFocus = remember { FocusRequester() }
+    val fabInteraction = remember { MutableInteractionSource() }
     // M4 (2.0.1): only auto-play on a genuinely new item — the same
     // lastSetupKey guard as the video players (see the setup effect).
     val lastSetupKey = remember { mutableStateOf<String?>(null) }
@@ -1023,7 +1026,9 @@ internal fun M3NowPlayingScreen(
                         }
                         FloatingActionButton(
                             onClick = doTogglePlay,
-                            modifier = Modifier.size(96.dp).focusRequester(playPauseFocus),
+                            modifier = Modifier.size(96.dp).focusRequester(playPauseFocus)
+                                .zephFocus(fabInteraction, focusScale = 1f, cornerRadius = 48.dp),
+                            interactionSource = fabInteraction,
                             shape = RoundedCornerShape(fabCorner),
                             containerColor = MaterialTheme.colorScheme.surfaceContainerHigh,
                             contentColor = MaterialTheme.colorScheme.onSurface
@@ -1222,7 +1227,9 @@ internal fun M3NowPlayingScreen(
                 }
                 FloatingActionButton(
                     onClick = doTogglePlay,
-                    modifier = Modifier.size(96.dp).focusRequester(playPauseFocus),
+                    modifier = Modifier.size(96.dp).focusRequester(playPauseFocus)
+                        .zephFocus(fabInteraction, focusScale = 1f, cornerRadius = 48.dp),
+                    interactionSource = fabInteraction,
                     shape = RoundedCornerShape(fabCorner),
                     containerColor = MaterialTheme.colorScheme.primaryContainer,
                     contentColor = MaterialTheme.colorScheme.onPrimaryContainer
