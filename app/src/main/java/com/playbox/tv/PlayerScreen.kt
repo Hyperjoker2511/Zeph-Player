@@ -199,8 +199,20 @@ private fun buildAudioOptions(player: Player): List<AudioOption> {
                     channels > 0 -> "$channels ch"
                     else -> ""
                 }
-                val lang = format.language?.takeIf { it != "und" }?.let { languageName(it) } ?: ""
-                val label = listOf(lang, layout).filter { it.isNotBlank() }.joinToString(" · ")
+                // 2.1.2: the language tag is "und" on many files (scene
+                // rips rarely tag it) — fall back to the container's
+                // track name, which usually carries the language
+                // ("Hindi AAC 5.1"). Without this the list showed
+                // "5.1" / "Stereo" with no language at all, and the
+                // user could not tell the tracks apart.
+                val langName = format.language?.takeIf { it != "und" }?.let { languageName(it) }
+                val trackName = format.label?.trim()?.takeIf { it.isNotBlank() }
+                val lang = langName ?: trackName ?: ""
+                // If the track name already says the layout
+                // ("Hindi AAC 5.1"), don't repeat it.
+                val showLayout = layout.isNotBlank() && !lang.contains(layout, ignoreCase = true)
+                val label = listOf(lang, if (showLayout) layout else "")
+                    .filter { it.isNotBlank() }.joinToString(" · ")
                     .ifBlank { "Track ${ti + 1}" }
                 val codec = format.sampleMimeType?.substringAfter("/")?.uppercase() ?: ""
                 val bitrate = if (format.bitrate > 0) "${format.bitrate / 1000} kbps" else ""
@@ -476,10 +488,6 @@ internal fun PlayerScreen(item: VideoItem, queue: List<VideoItem>, fromStart: Bo
     // had no locked branch, so when locked the remote did nothing
     // except Back — Center/OK was swallowed by the root handler.
     val lockedFocus = remember { FocusRequester() }
-    // M11 (2.0.2): remember which panel was open, so closing the
-    // gear sheet can put focus back on the gear button that opened
-    // it instead of the play button.
-    var lastPanel by remember { mutableStateOf<String?>(null) }
     LaunchedEffect(showControls, panel, sheet, ended, locked) {
         runCatching {
             // 2.1.1 (nav pass, E1): the transport's AnimatedVisibility
@@ -492,13 +500,15 @@ internal fun PlayerScreen(item: VideoItem, queue: List<VideoItem>, fromStart: Bo
                 locked -> lockedFocus.requestFocus()
                 ended -> endedFocus.requestFocus()
                 panel != null || sheet != null -> panelFocus.requestFocus()
-                // M11 (2.0.2): the gear sheet just closed — back to
-                // the gear button, not the play button.
-                showControls && lastPanel == "gear" -> gearFocus.requestFocus()
+                // 2.1.2: EVERY close lands focus on the Play button.
+                // The 2.0.2 rule sent it back to the gear button that
+                // opened the panel, and from there the remote could
+                // not reach Play easily — the user reported the panel
+                // "not going away" because focus was stranded on the
+                // gear button after Back.
                 showControls -> playPauseFocus.requestFocus()
                 else -> rootFocus.requestFocus()
             }
-            lastPanel = panel
         }
     }
 
@@ -1052,21 +1062,6 @@ internal fun PlayerScreen(item: VideoItem, queue: List<VideoItem>, fromStart: Bo
         status = if (volumePct == 0) "Volume off" else "Volume $volumePct%"
         pokeControls()
     }
-    fun cycleAudioTrack() {
-        pokeControls()
-        try {
-            val groups = player.currentTracks.groups.filter { it.type == C.TRACK_TYPE_AUDIO }
-            if (groups.isEmpty()) { status = "No audio tracks found"; return }
-            val group = groups.first()
-            if (group.length <= 1) { status = "Only 1 audio track"; return }
-            val current = (0 until group.length).firstOrNull { group.isTrackSelected(it) } ?: 0
-            val next = (current + 1) % group.length
-            player.trackSelectionParameters = player.trackSelectionParameters.buildUpon()
-                .setOverrideForType(TrackSelectionOverride(group.mediaTrackGroup, next)).build()
-            status = "Audio track ${next + 1} of ${group.length}"
-        } catch (e: Exception) { status = "Audio switch failed" }
-    }
-
     // The subtitle picker options, hoisted so the panel button can show
     // the current language too.
     val subOptions = remember(tracksVersion, subtitleReady) { buildSubtitleOptions(player, subtitle) }
@@ -1546,6 +1541,15 @@ internal fun PlayerScreen(item: VideoItem, queue: List<VideoItem>, fromStart: Bo
             }
         }
 
+        // 2.1.2: the gear sheet's Audio section lists every audio
+        // track (buildAudioOptions walks ALL audio groups — an MKV
+        // keeps each track in its own group, so looking at only the
+        // first group reported "Only 1 audio track" on multi-audio
+        // files). Computed here so both the gear panel and the dock
+        // sheet share the same list.
+        val audioOptions = remember(tracksVersion) { buildAudioOptions(player) }
+        val selectedAudioId = remember(tracksVersion, audioOptions) { selectedAudioId(player, audioOptions) }
+
         if (panel == "gear") {
             // Patch 5: the gear sheet — Playback / Subtitles / Audio /
             // Video, expanding from the same bottom panel.
@@ -1603,8 +1607,13 @@ internal fun PlayerScreen(item: VideoItem, queue: List<VideoItem>, fromStart: Bo
                         status = if (opt.id == "off") "Subtitles off" else "Subtitles: ${opt.label}"
                         pokeControls()
                     },
-                    audioLabel = audioLabel,
-                    onCycleAudio = { cycleAudioTrack() },
+                    audioOptions = audioOptions,
+                    selectedAudioId = selectedAudioId,
+                    onAudioOption = { opt ->
+                        applyAudioOption(player, opt)
+                        status = "Audio: ${opt.label}"
+                        pokeControls()
+                    },
                     volumePct = volumePct,
                     onVolume = { pct ->
                         volumePct = pct
