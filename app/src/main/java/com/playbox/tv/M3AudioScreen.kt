@@ -62,6 +62,7 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import java.io.File
 import kotlin.random.Random
+import kotlinx.coroutines.delay
 
 // ---------- ZEPH Audio screen (Patch 3 — the design's Music.tsx) ----------
 // Header + Shuffle / Play all, Songs / Albums / Artists tabs.
@@ -113,7 +114,7 @@ internal fun M3AudioScreen(
     // the first focusable; the user navigates down into the
     // songs from there.
     val firstFocus = remember { FocusRequester() }
-    LaunchedEffect(Unit) { runCatching { firstFocus.requestFocus() } }
+    LaunchedEffect(Unit) { delay(150); runCatching { firstFocus.requestFocus() } }
 
     Column(modifier = Modifier.fillMaxSize().padding(horizontal = 24.dp)) {
         Spacer(modifier = Modifier.height(20.dp))
