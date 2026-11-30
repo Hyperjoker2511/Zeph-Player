@@ -71,6 +71,7 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import kotlinx.coroutines.delay
 
 // ---------- ZEPH Search (Patch 6, 2.0.0 rebuild) ----------
 // The design's Search (Search.tsx): ScreenHeader ("Search" /
@@ -707,7 +708,7 @@ private fun M3OnScreenKeyboard(
     val gap: Dp = if (compact) 6.dp else 8.dp
     val qFocus = remember { FocusRequester() }
     // K6: focus starts on Q when the keyboard appears.
-    LaunchedEffect(Unit) { qFocus.requestFocus() }
+    LaunchedEffect(Unit) { delay(150); qFocus.requestFocus() }
 
     val letters = listOf(
         listOf("Q", "W", "E", "R", "T", "Y", "U", "I", "O", "P"),
