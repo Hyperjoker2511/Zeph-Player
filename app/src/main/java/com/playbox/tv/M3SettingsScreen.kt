@@ -67,6 +67,7 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.unit.dp
+import kotlinx.coroutines.delay
 
 // ---------- ZEPH Settings (M3 two-pane, 2.0.0 Patch 8) ----------
 // The design's two-pane Settings: a 240dp category list on the
@@ -135,7 +136,7 @@ internal fun M3SettingsScreen(
     var category by remember { mutableStateOf(SettingsCategory.Appearance) }
     // The design auto-focuses the Appearance row when Settings opens.
     val appearanceFocus = remember { FocusRequester() }
-    LaunchedEffect(Unit) { appearanceFocus.requestFocus() }
+    LaunchedEffect(Unit) { delay(150); appearanceFocus.requestFocus() }
 
     BoxWithConstraints(modifier = Modifier.fillMaxSize()) {
         val wide = maxWidth >= 600.dp
@@ -396,9 +397,18 @@ private fun AppearancePanel(
                 Spacer(modifier = Modifier.width(16.dp))
                 SingleChoiceSegmentedButtonRow {
                     listOf(true to "Dark", false to "Light").forEachIndexed { index, (dark, label) ->
+                        // 2.1.1 (nav pass, E3): the segment carries the
+                        // zephFocus ring. Before, it was a bare M3
+                        // SegmentedButton — only M3's subtle default
+                        // focus showed, so focus visibly disappeared
+                        // on the Dark/Light row. The list is a fixed
+                        // 2-item list, so this remember is stable.
+                        val segInteraction = remember { MutableInteractionSource() }
                         SegmentedButton(
                             selected = themeDarkMode == dark,
                             onClick = { onThemeDarkChange(dark) },
+                            modifier = Modifier.zephFocus(segInteraction, focusScale = 1f, cornerRadius = 16.dp),
+                            interactionSource = segInteraction,
                             shape = SegmentedButtonDefaults.itemShape(index = index, count = 2),
                             icon = {
                                 SegmentedButtonDefaults.Icon(active = themeDarkMode == dark) {
