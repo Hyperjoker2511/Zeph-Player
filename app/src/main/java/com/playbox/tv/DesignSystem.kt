@@ -572,6 +572,12 @@ internal fun RailLayout(
     onSearch: () -> Unit,
     modifier: Modifier = Modifier,
     selectedTabFocus: FocusRequester? = null,
+    // 2.1.1 (nav pass, E4): true while the Details overlay is open.
+    // The Left bridge must not fire then — Details sits inside the
+    // content Box, so Left from a Details button would otherwise jump
+    // focus to the rail behind the open overlay and focus appears to
+    // vanish. When Details is open, Left stays inside Details.
+    detailsOpen: Boolean = false,
     content: @Composable () -> Unit
 ) {
     // Which panel currently holds focus — tracked so Left is only
@@ -582,8 +588,12 @@ internal fun RailLayout(
     Row(
         modifier = modifier.fillMaxSize().padding(horizontal = 24.dp)
             .onPreviewKeyEvent { event ->
+                // 2.1.1 (nav pass, E4): the Left bridge is gated on
+                // !detailsOpen — while Details is open, Left stays
+                // inside Details (default focus search) and never
+                // jumps to the rail behind the overlay.
                 if (event.key == Key.DirectionLeft &&
-                    event.type == KeyEventType.KeyDown && contentHasFocus
+                    event.type == KeyEventType.KeyDown && contentHasFocus && !detailsOpen
                 ) {
                     // Normal move first (previous card in a row).
                     val moved = runCatching {
@@ -595,6 +605,18 @@ internal fun RailLayout(
                         runCatching { selectedTabFocus?.requestFocus() }
                     }
                     true
+                } else if (event.key == Key.DirectionRight &&
+                    event.type == KeyEventType.KeyDown && !contentHasFocus && !detailsOpen
+                ) {
+                    // 2.1.1 (nav pass, E5): the Right bridge — the
+                    // mirror of the Left bridge. Before, Right from
+                    // the rail relied entirely on default focus search,
+                    // which is unverified and depends on layout state.
+                    // Now it is explicit: move into the content, and
+                    // only consume the key if focus actually moved.
+                    runCatching {
+                        focusManager.moveFocus(FocusDirection.Right)
+                    }.getOrDefault(false)
                 } else {
                     false
                 }
