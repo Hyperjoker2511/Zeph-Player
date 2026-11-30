@@ -256,6 +256,12 @@ internal fun VlcPlayerScreen(
     var lastPanel by remember { mutableStateOf<String?>(null) }
     LaunchedEffect(showControls, panel, sheet, ended, locked) {
         runCatching {
+            // 2.1.1 (nav pass, E1): the transport's AnimatedVisibility
+            // enter is 400 ms — the Play/Gear Fab is not laid out yet
+            // when showControls flips true, so an immediate request is
+            // a silent no-op and focus stays on the invisible root.
+            // Wait for the dock to be placed before requesting.
+            if (showControls && panel == null && sheet == null && !ended && !locked) delay(120)
             when {
                 locked -> lockedFocus.requestFocus()
                 ended -> endedFocus.requestFocus()
