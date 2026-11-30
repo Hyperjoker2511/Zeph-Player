@@ -135,7 +135,6 @@ internal fun VlcPlayerScreen(
     var speed by remember { mutableStateOf(startSpeed ?: settings.getFloat("default_speed", 1f)) }
     var status by remember { mutableStateOf("") }
     var panel by remember { mutableStateOf<String?>(null) }
-    var gearTab by remember { mutableStateOf("Playback") }
     // Patch 7: the design's side sheet (audio / subs / speed /
     // aspect / engine / info) — separate from the gear panel.
     var sheet by remember { mutableStateOf<String?>(null) }
@@ -250,10 +249,6 @@ internal fun VlcPlayerScreen(
     // M12 (2.0.1): the lock overlay's unlock button is a focus
     // target (see PlayerScreen for the same fix).
     val lockedFocus = remember { FocusRequester() }
-    // M11 (2.0.2): remember which panel was open, so closing the
-    // gear sheet can put focus back on the gear button that opened
-    // it instead of the play button.
-    var lastPanel by remember { mutableStateOf<String?>(null) }
     LaunchedEffect(showControls, panel, sheet, ended, locked) {
         runCatching {
             // 2.1.1 (nav pass, E1): the transport's AnimatedVisibility
@@ -266,13 +261,12 @@ internal fun VlcPlayerScreen(
                 locked -> lockedFocus.requestFocus()
                 ended -> endedFocus.requestFocus()
                 panel != null || sheet != null -> panelFocus.requestFocus()
-                // M11 (2.0.2): the gear sheet just closed — back to
-                // the gear button, not the play button.
-                showControls && lastPanel == "gear" -> gearFocus.requestFocus()
+                // 2.1.2: EVERY close lands focus on the Play button
+                // (same fix as PlayerScreen — focus was stranded on
+                // the gear button after Back).
                 showControls -> playPauseFocus.requestFocus()
                 else -> rootFocus.requestFocus()
             }
-            lastPanel = panel
         }
     }
 
@@ -1081,7 +1075,7 @@ internal fun VlcPlayerScreen(
             onEngine = { sheet = "engine" },
             onInfo = { sheet = "info" },
             onPip = onEnterPip,
-            onGear = { gearTab = "Playback"; panel = "gear" },
+            onGear = { panel = "gear" },
             seekFocus = seekFocus,
             // M10 (2.0.2): Up from seek goes to play/pause.
             playPauseFocus = playPauseFocus,
@@ -1436,7 +1430,6 @@ internal fun VlcPlayerScreen(
                     playAsAudio = playAsAudio,
                     onPlayAsAudio = { playAsAudio = it; pokeControls() },
                     videoInfo = infoRows,
-                    initialTab = gearTab,
                     onClose = { panel = null },
                     focusRequester = panelFocus
                 )
