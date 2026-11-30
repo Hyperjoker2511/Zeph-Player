@@ -37,25 +37,9 @@ class Patch9Test {
         assertEquals(PlayerEngine.VLC, engineFor(item, PlayerEngine.VLC, vlcAvailable = false))
         assertEquals(PlayerEngine.MEDIA3, engineFor(item, PlayerEngine.MEDIA3, vlcAvailable = false))
     }
-
-    @Test
-    fun tabSlideDirection_forwardIsPositiveBackIsNegative() {
-        assertEquals(1, tabSlideDirection(Tab.Home, Tab.Video))
-        assertEquals(1, tabSlideDirection(Tab.Video, Tab.Audio))
-        assertEquals(1, tabSlideDirection(Tab.Audio, Tab.Browse))
-        assertEquals(1, tabSlideDirection(Tab.Browse, Tab.Playlists))
-        assertEquals(1, tabSlideDirection(Tab.Playlists, Tab.Settings))
-        assertEquals(1, tabSlideDirection(Tab.Settings, Tab.Search))
-        assertEquals(-1, tabSlideDirection(Tab.Search, Tab.Home))
-        assertEquals(-1, tabSlideDirection(Tab.Settings, Tab.Playlists))
-    }
-
-    @Test
-    fun tabSlideDirection_sameTabIsZeroAndJumpsCoerceToOne() {
-        assertEquals(0, tabSlideDirection(Tab.Home, Tab.Home))
-        assertEquals(0, tabSlideDirection(Tab.Settings, Tab.Settings))
-        // A jump across several tabs still slides one step's worth.
-        assertEquals(1, tabSlideDirection(Tab.Home, Tab.Settings))
-        assertEquals(-1, tabSlideDirection(Tab.Settings, Tab.Home))
-    }
+    // 2.1.1 (nav pass, E6): tabSlideDirection was dead production
+    // code (defined but never called — the tab switch is fade-only),
+    // so its two tests tested dead code. Both the function and these
+    // tests are removed. If a slide is reintroduced (C2), the
+    // function and its tests come back with it.
 }
