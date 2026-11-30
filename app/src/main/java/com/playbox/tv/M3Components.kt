@@ -211,6 +211,12 @@ internal fun ZephSwitchRow(
     // Null (every existing call site) changes nothing.
     icon: ImageVector? = null
 ) {
+    // 2.1.1 (nav pass, E3): the Switch carries the zephFocus ring.
+    // Before, it was a bare M3 Switch — only M3's subtle default
+    // focus showed, so focus visibly disappeared when moving Right
+    // into the Settings pane. The same interaction source drives
+    // the Switch and the ring.
+    val interaction = remember { MutableInteractionSource() }
     Row(
         modifier = modifier.fillMaxWidth(),
         verticalAlignment = Alignment.CenterVertically
@@ -242,6 +248,7 @@ internal fun ZephSwitchRow(
         Switch(
             checked = checked,
             onCheckedChange = onCheckedChange,
+            interactionSource = interaction,
             // 2.1.0 (UI batch): the photo's switch is the M3
             // with-icon variant — a check in the thumb when on.
             thumbContent = if (checked) {
@@ -252,7 +259,8 @@ internal fun ZephSwitchRow(
                     )
                 }
             } else null,
-            modifier = if (focusRequester != null) Modifier.focusRequester(focusRequester) else Modifier
+            modifier = (if (focusRequester != null) Modifier.focusRequester(focusRequester) else Modifier)
+                .zephFocus(interaction, focusScale = 1f, cornerRadius = 16.dp)
         )
     }
 }
@@ -268,6 +276,11 @@ internal fun ZephSliderRow(
     endLabel: String = "Bright",
     modifier: Modifier = Modifier
 ) {
+    // 2.1.1 (nav pass, E3): the Slider carries the zephFocus ring.
+    // Before, it was a bare M3 Slider — only M3's subtle default
+    // focus showed, so focus visibly disappeared on slider rows.
+    // The same interaction source drives the Slider and the ring.
+    val interaction = remember { MutableInteractionSource() }
     Column(modifier = modifier.fillMaxWidth()) {
         Text(
             title,
@@ -284,7 +297,9 @@ internal fun ZephSliderRow(
             Slider(
                 value = value,
                 onValueChange = onValueChange,
+                interactionSource = interaction,
                 modifier = Modifier.weight(1f).padding(horizontal = 12.dp)
+                    .zephFocus(interaction, focusScale = 1f, cornerRadius = 16.dp)
             )
             Text(
                 endLabel,
