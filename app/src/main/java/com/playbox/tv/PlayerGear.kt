@@ -1,12 +1,10 @@
 package com.playbox.tv
 
 import android.content.Context
-import android.media.audiofx.Equalizer
-import android.media.audiofx.LoudnessEnhancer
+import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.layout.Arrangement
-import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
@@ -16,13 +14,11 @@ import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
-import androidx.compose.foundation.lazy.LazyRow
-import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.RoundedCornerShape
-import androidx.compose.foundation.text.BasicTextField
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -32,12 +28,10 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusProperties
 import androidx.compose.ui.focus.focusRequester
-import androidx.compose.ui.graphics.Brush
-import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalContext
-import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import kotlinx.coroutines.delay
 
 // ---------- Patch 5 (Qwen player gear) ----------
 // The gear sheet: Playback / Subtitles / Audio / Video, expanding from
@@ -120,6 +114,21 @@ internal fun removeBookmark(context: Context, path: String, ms: Long) {
     prefs.edit().putStringSet(path, set).apply()
 }
 
+// ---------- 2.1.2: the settings panel is one vertical list ----------
+// The old panel was a row of tabs (Playback / Subtitles / Audio /
+// Video / Info) over pill buttons — two-dimensional navigation that
+// was hard to drive with a remote, and the pills are not M3. The
+// 2.1.2 panel is a single vertical list of proper M3 ListItem rows
+// (M3SettingsRow): D-pad Up/Down moves through it, OK opens a row.
+// A row that has options opens a sub-list in the same panel; Back
+// steps sub-list -> settings list -> panel closed, and every close
+// lands focus on the Play button (the screen's focus effect does
+// that — this sheet never keeps focus for itself). Audio is the
+// first row and opens the file's audio tracks as M3 radio rows with
+// language + channel + codec — the cycle button is gone, because on
+// multi-audio files it only ever looked at the first track group
+// and reported "Only 1 audio track".
+
 @Composable
 internal fun GearSheet(
     item: VideoItem,
@@ -144,11 +153,11 @@ internal fun GearSheet(
     subOptions: List<SubOption>,
     selectedSubId: String?,
     onSubOption: (SubOption) -> Unit,
-    audioLabel: String,
-    onCycleAudio: () -> Unit,
-    // Patch 7: the design's pill row has no volume pill, so the
-    // per-video volume lives here in the gear (Audio tab) — the
-    // VLC gear already has it.
+    // 2.1.2: the full audio list (every track in the file), not a
+    // cycle button. The Audio row opens this list as radio rows.
+    audioOptions: List<AudioOption>,
+    selectedAudioId: String?,
+    onAudioOption: (AudioOption) -> Unit,
     volumePct: Int,
     onVolume: (Int) -> Unit,
     audioFx: AudioFx?,
@@ -162,7 +171,6 @@ internal fun GearSheet(
     onRotation: (Int) -> Unit,
     onSwitchEngine: (() -> Unit)? = null,
     onEnterPip: (() -> Unit)? = null,
-    // Patch 1.3.1: the four missing VLC features.
     onLock: () -> Unit,
     onSavePlaylist: () -> Unit,
     playAsAudio: Boolean,
@@ -172,16 +180,58 @@ internal fun GearSheet(
     focusRequester: FocusRequester
 ) {
     val context = LocalContext.current
-    var tab by remember { mutableStateOf("Playback") }
-    // M14 (2.0.1): Close is reachable via Up from the tab row.
-    // Before, Close sat top-right and focus started on the
-    // leftmost tab, with nothing above it — Back was the only
-    // way out by remote. Up from any tab now goes to Close.
+    // null = the main list; otherwise the open sub-list.
+    var section by remember { mutableStateOf<String?>(null) }
+    // M14 (2.0.1): Close is reachable via Up from the first row.
     val closeFocus = remember { FocusRequester() }
     var marks by remember { mutableStateOf(bookmarks(context, item.path)) }
     var subSize by remember { mutableStateOf(subStyle(context).sizeSp) }
     var subColor by remember { mutableStateOf(context.getSharedPreferences(SUB_STYLE_PREFS, Context.MODE_PRIVATE).getString("color", "white") ?: "white") }
     var subBg by remember { mutableStateOf(context.getSharedPreferences(SUB_STYLE_PREFS, Context.MODE_PRIVATE).getString("background", "black") ?: "black") }
+
+    // 2.1.2: Back inside a sub-list goes back to the main list.
+    // This handler registers after the screen's BackHandler, so it
+    // wins while a sub-list is open; on the main list it is disabled
+    // and the screen's handler closes the panel.
+    BackHandler(enabled = section != null) { section = null }
+
+    // 2.1.2: focus the first row of whichever list is showing, so
+    // focus is never lost when a sub-list opens or closes.
+    LaunchedEffect(section) {
+        delay(120)
+        runCatching { focusRequester.requestFocus() }
+    }
+
+    val audioSummary = audioOptions.firstOrNull { it.id == selectedAudioId }?.label
+        ?: if (audioOptions.isEmpty()) "No audio tracks" else "${audioOptions.size} tracks"
+    val subSummary = subOptions.firstOrNull { it.id == selectedSubId }?.label ?: "Off"
+    val speedSummary = if (speed == 1f) "Normal" else "${speed}×"
+    val resizeSummary = aspectLabel(aspectMode) + if (rotation != 0) " · ${rotation}°" else ""
+    val sleepSummary = if (sleepMin == 0) "Off" else "$sleepMin min · $sleepRemainingMin min left"
+    val loopSummary = when (loopMode) { 1 -> "One"; 2 -> "All"; else -> "Off" }
+    val abSummary = when {
+        ab != null -> "Repeating ${TimeFormatter.format(ab.first)} – ${TimeFormatter.format(ab.second)}"
+        abA != null -> "A set at ${TimeFormatter.format(abA)} — now set B"
+        else -> "Loop one part of the video"
+    }
+    val sectionTitle = when (section) {
+        "audio" -> "Audio track"
+        "subtitles" -> "Subtitles"
+        "speed" -> "Playback speed"
+        "decoder" -> "Decoder"
+        "resize" -> "Resize mode"
+        "sleep" -> "Sleep timer"
+        "loop" -> "Loop"
+        "ab" -> "A–B repeat"
+        "jump" -> "Jump to time"
+        "bookmarks" -> "Bookmarks"
+        "info" -> "Video information"
+        else -> "Player settings"
+    }
+    // The first row of the shown list: Up goes to Close, and it is
+    // the row focus lands on when the list opens.
+    val firstRow = Modifier.focusRequester(focusRequester)
+        .focusProperties { up = closeFocus }
 
     Column(
         modifier = Modifier.width(680.dp).fillMaxHeight()
@@ -193,229 +243,90 @@ internal fun GearSheet(
             .padding(24.dp)
     ) {
         Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
-            Text("Player settings", style = MaterialTheme.typography.headlineMedium, color = MaterialTheme.colorScheme.onSurface)
+            Text(sectionTitle, style = MaterialTheme.typography.headlineMedium, color = MaterialTheme.colorScheme.onSurface)
             M3GearButton("Close", modifier = Modifier.focusRequester(closeFocus)) { onClose() }
         }
         Spacer(modifier = Modifier.height(16.dp))
-        LazyRow(
-            modifier = Modifier.focusProperties { up = closeFocus },
-            horizontalArrangement = Arrangement.spacedBy(12.dp)
-        ) {
-            listOf("Playback", "Subtitles", "Audio", "Video", "Info").forEachIndexed { i, name ->
+        LazyColumn(modifier = Modifier.fillMaxWidth().weight(1f), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+            if (section != null) {
                 item {
-                    M3GearButton(
-                        name,
-                        active = tab == name,
-                        modifier = if (i == 0) Modifier.focusRequester(focusRequester) else Modifier
-                    ) { tab = name }
+                    M3SettingsRow("‹ Back", "Back to settings", modifier = firstRow, showChevron = false) { section = null }
                 }
             }
-        }
-        Spacer(modifier = Modifier.height(16.dp))
-        LazyColumn(modifier = Modifier.fillMaxWidth().weight(1f), verticalArrangement = Arrangement.spacedBy(20.dp)) {
-            when (tab) {
-                "Playback" -> {
+            when (section) {
+                null -> {
                     item {
-                        M3GearSection("Speed") {
-                            LazyRow(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-                                listOf(0.25f, 0.5f, 0.75f, 1f, 1.25f, 1.5f, 2f, 4f).forEach { s ->
-                                    item { M3GearButton("${s}x", active = speed == s) { onSpeed(s) } }
-                                }
-                            }
+                        M3SettingsRow("Audio track", audioSummary, modifier = firstRow) { section = "audio" }
+                    }
+                    item {
+                        M3SettingsRow("Subtitles", subSummary) { section = "subtitles" }
+                    }
+                    item {
+                        M3SettingsRow("Playback speed", speedSummary) { section = "speed" }
+                    }
+                    item {
+                        M3SettingsRow("Decoder", "Media3 · Switch to LibVLC") { section = "decoder" }
+                    }
+                    item {
+                        M3SettingsRow("Resize mode", resizeSummary) { section = "resize" }
+                    }
+                    item {
+                        M3SettingsRow("Sleep timer", sleepSummary) { section = "sleep" }
+                    }
+                    item {
+                        M3SettingsRow("Loop", loopSummary) { section = "loop" }
+                    }
+                    item {
+                        M3SettingsRow("Shuffle", if (shuffleOn) "On" else "Off", showChevron = false) {
+                            onShuffle(!shuffleOn)
+                            onStatus(if (!shuffleOn) "Shuffle on" else "Shuffle off")
                         }
                     }
                     item {
-                        M3GearSection("Loop") {
-                            LazyRow(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-                                listOf("Off" to 0, "One" to 1, "All" to 2).forEach { (label, mode) ->
-                                    item { M3GearButton(label, active = loopMode == mode) { onLoop(mode) } }
-                                }
-                            }
+                        M3SettingsRow("A–B repeat", abSummary) { section = "ab" }
+                    }
+                    item {
+                        M3SettingsRow("Jump to time", "Back or forward 1 or 5 minutes") { section = "jump" }
+                    }
+                    item {
+                        M3SettingsRow("Frame by frame", "Steps 1/30 of a second", showChevron = false) { onStepFrame() }
+                    }
+                    item {
+                        M3SettingsRow("Bookmarks", if (marks.isEmpty()) "None saved" else "${marks.size} saved") { section = "bookmarks" }
+                    }
+                    item {
+                        M3SettingsRow("Picture in picture", "Small window while you browse", showChevron = false) { onEnterPip?.invoke() }
+                    }
+                    item {
+                        M3SettingsRow("Lock player", "Locks the controls", showChevron = false) { onLock() }
+                    }
+                    item {
+                        M3SettingsRow("Save playlist", "Saves this queue to the Library", showChevron = false) { onSavePlaylist() }
+                    }
+                    item {
+                        M3SettingsRow("Play as audio", if (playAsAudio) "On" else "Off", showChevron = false) {
+                            onPlayAsAudio(!playAsAudio)
+                            onStatus(if (!playAsAudio) "Playing as audio" else "Video back on")
                         }
                     }
                     item {
-                        M3GearSection("Shuffle") {
-                            M3GearButton(if (shuffleOn) "Shuffle: On" else "Shuffle: Off") { onShuffle(!shuffleOn) }
-                        }
-                    }
-                    item {
-                        M3GearSection("A–B repeat") {
-                            Text(
-                                when {
-                                    ab != null -> "Repeating ${TimeFormatter.format(ab.first)} – ${TimeFormatter.format(ab.second)}"
-                                    abA != null -> "A set at ${TimeFormatter.format(abA)} — now set B"
-                                    else -> "Loop one part: set A, play to the end, set B"
-                                },
-                                fontSize = 18.sp, color = Muted
-                            )
-                            Spacer(modifier = Modifier.height(8.dp))
-                            Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-                                M3GearButton("Set A") { onSetA() }
-                                M3GearButton("Set B") { onSetB() }
-                                M3GearButton("Clear") { onClearAB() }
-                            }
-                        }
-                    }
-                    item {
-                        // M13 (2.0.1): the "Jump to time" text field
-                        // is gone — it was a bare BasicTextField with
-                        // no focus ring and no D-pad text-entry path,
-                        // so a remote could focus it but never type
-                        // a time into it. The ±1/±5 min buttons below
-                        // (plus the seek slider) cover jumping.
-                        M3GearSection("Jump to time") {
-                            Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-                                M3GearButton("−5 min") { onSeekTo(positionMs - 5 * 60_000L) }
-                                M3GearButton("−1 min") { onSeekTo(positionMs - 60_000L) }
-                                M3GearButton("+1 min") { onSeekTo(positionMs + 60_000L) }
-                                M3GearButton("+5 min") { onSeekTo(positionMs + 5 * 60_000L) }
-                            }
-                        }
-                    }
-                    item {
-                        M3GearSection("Sleep timer") {
-                            LazyRow(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-                                listOf(0, 15, 30, 60, 90).forEach { mins ->
-                                    item {
-                                        M3GearButton(if (mins == 0) "Off" else "$mins min", active = sleepMin == mins) { onSleep(mins) }
-                                    }
-                                }
-                            }
-                            if (sleepMin > 0) {
-                                Spacer(modifier = Modifier.height(8.dp))
-                                Text("Playback stops in $sleepRemainingMin min", fontSize = 18.sp, color = Periwinkle)
-                            }
-                        }
-                    }
-                    item {
-                        M3GearSection("Frame by frame") {
-                            M3GearButton("Step one frame") { onStepFrame() }
-                            Spacer(modifier = Modifier.height(8.dp))
-                            Text("Steps 1/30 of a second. Pause first for a still frame.", fontSize = 16.sp, color = Muted)
-                        }
-                    }
-                    item {
-                        M3GearSection("Bookmarks") {
-                            M3GearButton("Save bookmark at ${TimeFormatter.format(positionMs)}") {
-                                addBookmark(context, item.path, positionMs)
-                                marks = bookmarks(context, item.path)
-                                onStatus("Bookmark saved at ${TimeFormatter.format(positionMs)}")
-                            }
-                            if (marks.isNotEmpty()) {
-                                Spacer(modifier = Modifier.height(8.dp))
-                                LazyRow(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-                                    items(marks, key = { it }) { ms ->
-                                        M3GearButton(TimeFormatter.format(ms)) { onSeekTo(ms) }
-                                    }
-                                }
-                                Spacer(modifier = Modifier.height(8.dp))
-                                LazyRow(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-                                    items(marks, key = { "del$it" }) { ms ->
-                                        M3GearButton("✕ ${TimeFormatter.format(ms)}") {
-                                            removeBookmark(context, item.path, ms)
-                                            marks = bookmarks(context, item.path)
-                                        }
-                                    }
-                                }
-                            }
-                        }
-                    }
-                    item {
-                        M3GearSection("Engine") {
-                            M3GearButton("Switch to LibVLC") { onSwitchEngine?.invoke() }
-                            Spacer(modifier = Modifier.height(8.dp))
-                            Text("LibVLC plays the formats Media3 cannot, and adds subtitle / audio delay, deinterlace, brightness / contrast / saturation, volume to 200% and chapters.", fontSize = 16.sp, color = Muted)
-                        }
-                    }
-                    item {
-                        M3GearSection("Picture in picture") {
-                            M3GearButton("Picture in picture") { onEnterPip?.invoke() }
-                            Spacer(modifier = Modifier.height(8.dp))
-                            Text("Shrinks the video to a small window so you can browse while it plays. Pressing Home does the same while a video is playing.", fontSize = 16.sp, color = Muted)
-                        }
-                    }
-                    item {
-                        M3GearSection("Lock") {
-                            M3GearButton("Lock player") { onLock() }
-                            Spacer(modifier = Modifier.height(8.dp))
-                            Text("Locks the controls so accidental touches do nothing. Press Back to unlock.", fontSize = 16.sp, color = Muted)
-                        }
-                    }
-                    item {
-                        M3GearSection("Save playlist") {
-                            M3GearButton("Save playlist") { onSavePlaylist() }
-                            Spacer(modifier = Modifier.height(8.dp))
-                            Text("Saves the videos in this queue as a playlist in the Library.", fontSize = 16.sp, color = Muted)
-                        }
-                    }
-                    item {
-                        M3GearSection("Play as audio") {
-                            M3GearButton(if (playAsAudio) "Play as audio: On" else "Play as audio: Off") { onPlayAsAudio(!playAsAudio) }
-                            Spacer(modifier = Modifier.height(8.dp))
-                            Text("Hides the picture and keeps the sound playing.", fontSize = 16.sp, color = Muted)
-                        }
+                        M3SettingsRow("Video information", "Resolution, codecs, tracks") { section = "info" }
                     }
                 }
-                "Subtitles" -> {
+                "audio" -> {
                     item {
                         M3GearSection("Track") {
-                            subOptions.forEach { opt ->
-                                M3GearButton(
-                                    (if (opt.id == selectedSubId) "● " else "") + opt.label,
-                                    active = opt.id == selectedSubId
-                                ) { onSubOption(opt) }
-                                Spacer(modifier = Modifier.height(12.dp))
+                            if (audioOptions.isEmpty()) {
+                                Text("No audio tracks in this file.", fontSize = 18.sp, color = Muted)
                             }
-                            if (subOptions.size <= 1) Text("No subtitles in this file.", fontSize = 18.sp, color = Muted)
-                        }
-                    }
-                    item {
-                        M3GearSection("Size") {
-                            LazyRow(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-                                listOf("S" to 18f, "M" to 24f, "L" to 32f, "XL" to 40f).forEach { (label, size) ->
-                                    item {
-                                        M3GearButton(label, active = subSize == size) {
-                                            subSize = size
-                                            setSubStyle(context, "size_sp", size)
-                                        }
-                                    }
-                                }
+                            audioOptions.forEach { opt ->
+                                M3PlayerSheetRadioRow(
+                                    option = M3PlayerSheetOption(opt.id, opt.label, opt.sub, opt.id == selectedAudioId),
+                                    onClick = { onAudioOption(opt) }
+                                )
                             }
                         }
                     }
-                    item {
-                        M3GearSection("Colour") {
-                            LazyRow(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-                                listOf("white", "yellow", "cyan", "green").forEach { c ->
-                                    item {
-                                        M3GearButton(c.replaceFirstChar { it.uppercase() }, active = subColor == c) {
-                                            subColor = c
-                                            setSubStyle(context, "color", c)
-                                        }
-                                    }
-                                }
-                            }
-                        }
-                    }
-                    item {
-                        M3GearSection("Background") {
-                            LazyRow(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-                                listOf("black", "none").forEach { b ->
-                                    item {
-                                        M3GearButton(b.replaceFirstChar { it.uppercase() }, active = subBg == b) {
-                                            subBg = b
-                                            setSubStyle(context, "background", b)
-                                        }
-                                    }
-                                }
-                            }
-                        }
-                    }
-                    item {
-                        Text("Subtitle delay lives on the LibVLC engine — switch engines in the Playback tab.", fontSize = 16.sp, color = Muted)
-                    }
-                }
-                "Audio" -> {
                     item {
                         M3GearSection("Volume") {
                             Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
@@ -428,13 +339,6 @@ internal fun GearSheet(
                         }
                     }
                     item {
-                        M3GearSection("Track") {
-                            M3GearButton(audioLabel) { onCycleAudio() }
-                            Spacer(modifier = Modifier.height(8.dp))
-                            Text("Cycles the audio tracks in this file.", fontSize = 16.sp, color = Muted)
-                        }
-                    }
-                    item {
                         M3GearSection("Equalizer") {
                             val eq = audioFx?.eq
                             if (eq == null) {
@@ -444,11 +348,12 @@ internal fun GearSheet(
                                 if (eqEnabled) {
                                     Spacer(modifier = Modifier.height(12.dp))
                                     val presets = (0 until eq.numberOfPresets).map { it.toShort() to eq.getPresetName(it.toShort()) }
-                                    LazyRow(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-                                        item { M3GearButton("Flat") { (0 until eq.numberOfBands).forEach { eq.setBandLevel(it.toShort(), 0) } } }
-                                        items(presets, key = { it.first }) { (idx, name) ->
-                                            M3GearButton(name) { runCatching { eq.usePreset(idx) } }
-                                        }
+                                    M3GearButton("Flat") { (0 until eq.numberOfBands).forEach { eq.setBandLevel(it.toShort(), 0) } }
+                                    presets.forEach { (idx, name) ->
+                                        M3PlayerSheetRadioRow(
+                                            option = M3PlayerSheetOption("eq$idx", name, "", false),
+                                            onClick = { runCatching { eq.usePreset(idx) } }
+                                        )
                                     }
                                     Spacer(modifier = Modifier.height(12.dp))
                                     val (minLevel, maxLevel) = eq.bandLevelRange.let { it[0].toInt() to it[1].toInt() }
@@ -488,35 +393,191 @@ internal fun GearSheet(
                         }
                     }
                     item {
-                        Text("Audio delay and volume above 100% live on the LibVLC engine — switch engines in the Playback tab.", fontSize = 16.sp, color = Muted)
+                        Text("Audio delay and volume above 100% live on the LibVLC engine — switch engines in the Decoder row.", fontSize = 16.sp, color = Muted)
                     }
                 }
-                "Video" -> {
+                "subtitles" -> {
+                    item {
+                        M3GearSection("Track") {
+                            subOptions.forEach { opt ->
+                                M3PlayerSheetRadioRow(
+                                    option = M3PlayerSheetOption(opt.id, opt.label, "", opt.id == selectedSubId),
+                                    onClick = { onSubOption(opt) }
+                                )
+                            }
+                            if (subOptions.size <= 1) Text("No subtitles in this file.", fontSize = 18.sp, color = Muted)
+                        }
+                    }
+                    item {
+                        M3GearSection("Size") {
+                            listOf("S" to 18f, "M" to 24f, "L" to 32f, "XL" to 40f).forEach { (label, size) ->
+                                M3PlayerSheetRadioRow(
+                                    option = M3PlayerSheetOption("size$label", label, "", subSize == size),
+                                    onClick = {
+                                        subSize = size
+                                        setSubStyle(context, "size_sp", size)
+                                    }
+                                )
+                            }
+                        }
+                    }
+                    item {
+                        M3GearSection("Colour") {
+                            listOf("white", "yellow", "cyan", "green").forEach { c ->
+                                M3PlayerSheetRadioRow(
+                                    option = M3PlayerSheetOption("color$c", c.replaceFirstChar { it.uppercase() }, "", subColor == c),
+                                    onClick = {
+                                        subColor = c
+                                        setSubStyle(context, "color", c)
+                                    }
+                                )
+                            }
+                        }
+                    }
+                    item {
+                        M3GearSection("Background") {
+                            listOf("black", "none").forEach { b ->
+                                M3PlayerSheetRadioRow(
+                                    option = M3PlayerSheetOption("bg$b", b.replaceFirstChar { it.uppercase() }, "", subBg == b),
+                                    onClick = {
+                                        subBg = b
+                                        setSubStyle(context, "background", b)
+                                    }
+                                )
+                            }
+                        }
+                    }
+                    item {
+                        Text("Subtitle delay lives on the LibVLC engine — switch engines in the Decoder row.", fontSize = 16.sp, color = Muted)
+                    }
+                }
+                "speed" -> {
+                    item {
+                        M3GearSection("Speed") {
+                            listOf(0.25f, 0.5f, 0.75f, 1f, 1.25f, 1.5f, 2f, 4f).forEach { s ->
+                                M3PlayerSheetRadioRow(
+                                    option = M3PlayerSheetOption("speed$s", if (s == 1f) "Normal" else "${s}×", "", speed == s),
+                                    onClick = { onSpeed(s) }
+                                )
+                            }
+                        }
+                    }
+                }
+                "decoder" -> {
+                    item {
+                        M3GearSection("Engine") {
+                            if (onSwitchEngine != null) {
+                                M3GearButton("Switch to LibVLC") { onSwitchEngine() }
+                            } else {
+                                Text("Engine switching is not available here.", fontSize = 18.sp, color = Muted)
+                            }
+                            Spacer(modifier = Modifier.height(8.dp))
+                            Text("LibVLC plays the formats Media3 cannot, and adds subtitle / audio delay, deinterlace, brightness / contrast / saturation, volume to 200% and chapters.", fontSize = 16.sp, color = Muted)
+                        }
+                    }
+                }
+                "resize" -> {
                     item {
                         M3GearSection("Aspect") {
-                            LazyRow(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-                                listOf(AspectMode.FIT to "Fit", AspectMode.FILL to "Fill", AspectMode.ZOOM to "Zoom").forEach { (mode, label) ->
-                                    item { M3GearButton(label, active = aspectMode == mode) { onAspect(mode) } }
-                                }
+                            listOf(AspectMode.FIT to "Fit", AspectMode.FILL to "Fill", AspectMode.ZOOM to "Zoom").forEach { (mode, label) ->
+                                M3PlayerSheetRadioRow(
+                                    option = M3PlayerSheetOption("aspect$label", label, "", aspectMode == mode),
+                                    onClick = { onAspect(mode) }
+                                )
                             }
                         }
                     }
                     item {
                         M3GearSection("Rotation") {
-                            LazyRow(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-                                listOf(0, 90, 180, 270).forEach { deg ->
-                                    item { M3GearButton("$deg°", active = rotation == deg) { onRotation(deg) } }
-                                }
+                            listOf(0, 90, 180, 270).forEach { deg ->
+                                M3PlayerSheetRadioRow(
+                                    option = M3PlayerSheetOption("rot$deg", "$deg°", "", rotation == deg),
+                                    onClick = { onRotation(deg) }
+                                )
                             }
                             Spacer(modifier = Modifier.height(8.dp))
                             Text("Rotates the picture. Check it on the TV — sideways videos vary by file.", fontSize = 16.sp, color = Muted)
                         }
                     }
+                }
+                "sleep" -> {
                     item {
-                        Text("Brightness, contrast, saturation, deinterlace and filters live on the LibVLC engine — switch engines in the Playback tab.", fontSize = 16.sp, color = Muted)
+                        M3GearSection("Sleep timer") {
+                            listOf(0, 15, 30, 60, 90).forEach { mins ->
+                                M3PlayerSheetRadioRow(
+                                    option = M3PlayerSheetOption("sleep$mins", if (mins == 0) "Off" else "$mins min", "", sleepMin == mins),
+                                    onClick = { onSleep(mins) }
+                                )
+                            }
+                            if (sleepMin > 0) {
+                                Spacer(modifier = Modifier.height(8.dp))
+                                Text("Playback stops in $sleepRemainingMin min", fontSize = 18.sp, color = Periwinkle)
+                            }
+                        }
                     }
                 }
-                "Info" -> {
+                "loop" -> {
+                    item {
+                        M3GearSection("Loop") {
+                            listOf("Off" to 0, "One" to 1, "All" to 2).forEach { (label, mode) ->
+                                M3PlayerSheetRadioRow(
+                                    option = M3PlayerSheetOption("loop$label", label, "", loopMode == mode),
+                                    onClick = { onLoop(mode) }
+                                )
+                            }
+                        }
+                    }
+                }
+                "ab" -> {
+                    item {
+                        M3GearSection("A–B repeat") {
+                            Text(abSummary, fontSize = 18.sp, color = Muted)
+                            Spacer(modifier = Modifier.height(8.dp))
+                            Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+                                M3GearButton("Set A") { onSetA() }
+                                M3GearButton("Set B") { onSetB() }
+                                M3GearButton("Clear") { onClearAB() }
+                            }
+                        }
+                    }
+                }
+                "jump" -> {
+                    item {
+                        M3GearSection("Jump to time") {
+                            Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+                                M3GearButton("−5 min") { onSeekTo(positionMs - 5 * 60_000L) }
+                                M3GearButton("−1 min") { onSeekTo(positionMs - 60_000L) }
+                                M3GearButton("+1 min") { onSeekTo(positionMs + 60_000L) }
+                                M3GearButton("+5 min") { onSeekTo(positionMs + 5 * 60_000L) }
+                            }
+                        }
+                    }
+                }
+                "bookmarks" -> {
+                    item {
+                        M3GearSection("Bookmarks") {
+                            M3GearButton("Save bookmark at ${TimeFormatter.format(positionMs)}") {
+                                addBookmark(context, item.path, positionMs)
+                                marks = bookmarks(context, item.path)
+                                onStatus("Bookmark saved at ${TimeFormatter.format(positionMs)}")
+                            }
+                            if (marks.isNotEmpty()) {
+                                Spacer(modifier = Modifier.height(8.dp))
+                                marks.forEach { ms ->
+                                    Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+                                        M3GearButton(TimeFormatter.format(ms)) { onSeekTo(ms) }
+                                        M3GearButton("✕ ${TimeFormatter.format(ms)}") {
+                                            removeBookmark(context, item.path, ms)
+                                            marks = bookmarks(context, item.path)
+                                        }
+                                    }
+                                    Spacer(modifier = Modifier.height(8.dp))
+                                }
+                            }
+                        }
+                    }
+                }
+                "info" -> {
                     item {
                         M3GearSection("Video information") {
                             videoInfo.forEach { (label, value) ->
@@ -533,4 +594,3 @@ internal fun GearSheet(
         }
     }
 }
-
