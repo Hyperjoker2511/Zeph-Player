@@ -54,6 +54,7 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import kotlinx.coroutines.delay
 
 // ---------- ZEPH Video screen (Patch 3 — the design's Videos.tsx) ----------
 // Header + grid/list segmented, filter chips (All / In progress /
@@ -109,7 +110,7 @@ internal fun M3VideoScreen(
     // with nothing focused. The first filter chip is the entry
     // point; the user navigates down into the grid from there.
     val firstFocus = remember { FocusRequester() }
-    LaunchedEffect(Unit) { runCatching { firstFocus.requestFocus() } }
+    LaunchedEffect(Unit) { delay(150); runCatching { firstFocus.requestFocus() } }
 
     Column(modifier = Modifier.fillMaxSize().padding(horizontal = 24.dp)) {
         Spacer(modifier = Modifier.height(20.dp))
