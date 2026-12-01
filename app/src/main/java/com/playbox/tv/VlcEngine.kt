@@ -181,13 +181,15 @@ internal fun saveDefaultEnginePref(context: Context, engine: PlayerEngine) {
 }
 
 /** HW decoding mode — Zeph's VLC decoding setting, the same
- * lever the VLC app has (Full / Decode / Off). 2.0.8 redefines
- * the three modes and changes the default from "full" to
- * "decode", the mode that survives this box:
- * - "full": HW + direct rendering (VLC app's HW+). Fastest, but
- *   the surface path is what 10-bit trips on — crashes Avengers.
- * - "decode": HW decode, direct rendering OFF (VLC app's HW).
- *   Hardware speed, frames take the safe path. DEFAULT.
+ * lever the VLC app has (Full / Decode / Off). 2.1.3 redefines
+ * the modes from the VLC comparison and changes the default
+ * back to "full":
+ * - "full": the official VLC app's DEFAULT (AUTOMATIC) — no
+ *   forced options; libvlc probes avcodec with hwaccel. This
+ *   is the setup that plays Avengers on the box. DEFAULT.
+ * - "decode": HW decode with the standalone mediacodec_ndk
+ *   module, direct rendering OFF. The step-down rung below
+ *   Full — hardware speed, frames take the safe path.
  * - "off": software decoding (VLC app's SW). Slowest, but proves
  *   the cause and still seeks like VLC — seeking was never the
  *   decoder's job. The fallback if "decode" still crashes.
@@ -197,7 +199,7 @@ internal fun saveDefaultEnginePref(context: Context, engine: PlayerEngine) {
  * Settings rebuild. */
 internal fun hwDecPref(context: Context): String =
     context.getSharedPreferences("playbox_settings", Context.MODE_PRIVATE)
-        .getString("hw_dec", "decode") ?: "decode"
+        .getString("hw_dec", "full") ?: "full"
 
 internal fun saveHwDecPref(context: Context, mode: String) {
     context.getSharedPreferences("playbox_settings", Context.MODE_PRIVATE).edit()
@@ -351,11 +353,12 @@ internal fun adjustOptions(brightness: Float, contrast: Float, saturation: Float
  * the hwDec pref was stored and shown as a Home chip but NEVER
  * passed to LibVLC, so VLC ran on whatever libvlc chose by
  * default. 2.0.8 makes it a real three-mode setting (see
- * hwDecPref): "full" is HW + direct rendering, "decode" is HW
- * with direct rendering OFF (the default — the mode that survives
- * this box), "off" is software. Combined with the ":codec="
- * media option in play(), this is the VLC fix for the 10-bit
- * crash — VLC working IS the goal, not routing to Media3.
+ * hwDecPref): "full" is the official VLC app's default (no
+ * forced options — libvlc probes avcodec with hwaccel),
+ * "decode" is HW with the standalone mediacodec_ndk module and
+ * direct rendering OFF, "off" is software. Combined with the
+ * ":codec=" media option in play(), this is the VLC fix for the
+ * 10-bit crash — VLC working IS the goal, not routing to Media3.
  * "--no-mediacodec-dr": direct rendering (frames straight to the
  * surface) is the likeliest crash point — the Amlogic 10-bit
  * decoder hands back formats the surface pipeline chokes on, and
@@ -369,12 +372,17 @@ internal fun adjustOptions(brightness: Float, contrast: Float, saturation: Float
  * that have no per-file mode. */
 internal fun libVlcOptions(context: Context, mode: String = hwDecPref(context)): List<String> {
     val options = when (mode) {
-        // 2.0.9 (review A5): pass --mediacodec-dr EXPLICITLY in
-        // Full mode. Before this, Full relied on libvlc's
-        // mediacodec-dr defaulting to on — the mode's meaning
-        // changed with the libvlc build. Now all three modes are
-        // explicit and mean the same thing on any build.
-        "full" -> listOf("--avcodec-hw=mediacodec", "--mediacodec-dr")
+        // 2.1.3 (VLC comparison): Full is the official VLC app's
+        // DEFAULT (AUTOMATIC) — no forced HW options at all. The
+        // official app sets no --avcodec-hw, no --mediacodec-dr
+        // and no :codec: in its default mode; libvlc probes
+        // avcodec (capability 70) with avcodec-hw "any" (FFmpeg's
+        // mediacodec hwaccel). Zeph's old Full forced the
+        // standalone mediacodec_ndk module first and turned
+        // direct rendering on — the path that dies natively on
+        // this box's 10-bit HEVC. Full now lets libvlc choose,
+        // exactly like the app that plays the file.
+        "full" -> emptyList()
         "off" -> listOf("--avcodec-hw=none")
         else -> listOf("--avcodec-hw=mediacodec", "--no-mediacodec-dr")
     }.toMutableList()
@@ -442,6 +450,49 @@ internal fun subtitleStyleOptions(context: Context): List<String> {
     )
 }
 
+// 2.1.3 (VLC comparison): one LibVLC per app session, like the
+// official app's VLCInstance singleton. Before this, every play /
+// restart / mode change built a brand-new LibVLC from scratch
+// (native module loading + config parsing) — the biggest reason
+// Zeph felt slow to start next to the official app, which creates
+// its LibVLC once. The cache is keyed by the full options list; a
+// different options list (mode or brightness change) creates a
+// separate instance, and the old one is released when nothing
+// holds it. MediaPlayer stays per-engine (cheap); only the
+// LibVLC is shared.
+private object LibVlcCache {
+    private var cached: Pair<List<String>, LibVLC>? = null
+    private var refs = 0
+
+    @Synchronized
+    fun acquire(context: Context, options: List<String>): LibVLC {
+        val current = cached
+        if (current != null && current.first == options) {
+            refs++
+            return current.second
+        }
+        if (refs == 0) {
+            current?.second?.let { runCatching { it.release() } }
+        }
+        val created = LibVLC(context.applicationContext, options)
+        cached = options to created
+        refs = 1
+        return created
+    }
+
+    @Synchronized
+    fun release(lib: LibVLC) {
+        val current = cached
+        if (current != null && current.second === lib) {
+            refs = (refs - 1).coerceAtLeast(0)
+            // Keep the instance cached for the next engine with
+            // the same options — that is the whole point.
+        } else {
+            runCatching { lib.release() }
+        }
+    }
+}
+
 /** A thin wrapper around one LibVLC + MediaPlayer pair. The events
  * arrive on VLC's own thread, so they are posted to the main thread
  * before the callback runs — Compose state must only change there. */
@@ -460,7 +511,7 @@ internal class VlcEngine(
     private val onEvent: (Int) -> Unit = {}
 ) {
     private val mainHandler = Handler(Looper.getMainLooper())
-    private val libVlc: LibVLC = LibVLC(context.applicationContext, options)
+    private val libVlc: LibVLC = LibVlcCache.acquire(context.applicationContext, options)
     val player: MediaPlayer = MediaPlayer(libVlc).apply {
         setEventListener { event -> mainHandler.post { onEvent(event.type) } }
     }
@@ -551,28 +602,28 @@ internal class VlcEngine(
             else -> Uri.fromFile(File(path))
         }
         val media = Media(libVlc, uri)
-        // 2.0.6 — VLC fix: tell libvlc WHICH decoder to use, the
-        // way the VLC app does (its Media.setHWDecoderEnabled adds
-        // a ":codec=" media option on every play). Zeph set no codec
-        // option, so libvlc tried its decoders in default order and
-        // hit a broken one on 10-bit HEVC on this Amlogic box — the
-        // native crash that killed the app when you switched to VLC.
-        // 2.0.10 — the VLC app puts mediacodec_ndk FIRST (the NDK
-        // MediaCodec, the stable path on Android 26+); Zeph put the
-        // older JNI "mediacodec" first, and that is the module that
-        // dies on this box's 10-bit HEVC. Match the VLC app's
-        // order so the NDK decoder is tried before the JNI one.
-        // avcodec (software) stays last so a file always has a
-        // decoder to try.
+        // 2.1.3 (VLC comparison) — CORRECTION to the 2.0.10 note
+        // that was here: the VLC app does NOT put mediacodec_ndk
+        // first in its DEFAULT mode. Its default is AUTOMATIC,
+        // which forces nothing — libvlc probes avcodec
+        // (capability 70) with avcodec-hw "any" (FFmpeg's
+        // mediacodec hwaccel). The app reaches mediacodec_ndk
+        // only via Media.setHWDecoderEnabled, in its FULL and
+        // DECODING modes. So Zeph's Full now adds NO :codec:
+        // option (the official default), Decode keeps the forced
+        // mediacodec_ndk list as the step-down rung, and Off
+        // forces software avcodec.
         // 2.1.0: hwDecMode (the effective mode stored at
         // construction), NOT a fresh hwDecPref read — see the
         // constructor note. A per-file Off pin now really does
         // force the software decoder for this file.
         if (hwDecMode == "off") {
             media.addOption(":codec=avcodec")
-        } else {
+        } else if (hwDecMode == "decode") {
             media.addOption(":codec=mediacodec_ndk,mediacodec_jni,mediacodec,avcodec")
         }
+        // "full": no :codec: option — libvlc probes, like the
+        // official VLC app's default.
         if (deinterlace) {
             media.addOption(":deinterlace=1")
             media.addOption(":deinterlace-mode=$deinterlaceMode")
@@ -612,6 +663,6 @@ internal class VlcEngine(
         abandonAudioFocus()
         runCatching { player.stop() }
         runCatching { player.release() }
-        runCatching { libVlc.release() }
+        LibVlcCache.release(libVlc)
     }
 }
