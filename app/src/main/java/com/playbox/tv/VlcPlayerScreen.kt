@@ -402,11 +402,11 @@ internal fun VlcPlayerScreen(
     // it in Settings and return to a live player screen, and the
     // engine is rebuilt with the new mode instead of silently
     // keeping the old one.
-    // 2.0.10 (review C2): a file that died on VLC in a hardware
-    // mode uses Off (software) automatically — the per-file mode
-    // wins over the global setting, so the MediaCodec crash cannot
-    // repeat on that file. Files without a per-file mode use the
-    // global setting as before.
+    // 2.1.3 (step-down ladder): a file that died on VLC steps
+    // DOWN one rung automatically (Full -> Decode -> Off ->
+    // Media3) — the per-file mode wins over the global setting,
+    // so the crash cannot repeat in the same mode. Files without
+    // a per-file mode use the global setting as before.
     val hwDecMode = chosenHwDec(context, item.path) ?: hwDecPref(context)
     val engine = remember(restartNonce, hwDecMode) {
         // 2.0.9 (review C1): name the suspect — the file and the
@@ -746,9 +746,13 @@ internal fun VlcPlayerScreen(
 
     fun pokeControls() { showControls = true; interactionTick++ }
     fun seekBy(delta: Long) {
-        // 2.0.9 (review A3): coalesce — same as PlayerScreen:
-        // accumulate a pending target, show it immediately, fire
-        // ONE setTime after ~400ms of quiet.
+        // 2.1.3 (VLC comparison): the seek fires IMMEDIATELY.
+        // The official VLC app seeks at once on every skip; Zeph
+        // waited 400ms of quiet before issuing setTime, and that
+        // wait was the lag the owner felt on every ±10s skip. The
+        // job still coalesces rapid presses to the latest target
+        // (the previous job is cancelled), and the settle windows
+        // below still guard the poll.
         val base = pendingSeekTarget ?: positionMs
         val target = SeekHelper.clampSeek(base, delta, durationMs)
         pendingSeekTarget = target
@@ -756,7 +760,6 @@ internal fun VlcPlayerScreen(
         seekSettleUntilMs = System.currentTimeMillis() + 1400L
         pendingSeekJob?.cancel()
         pendingSeekJob = seekScope.launch {
-            delay(400L)
             runCatching { engine?.player?.setTime(target) }
             // 2.1.0: the seek is really issued now — watch it.
             seekWatchTarget = target
