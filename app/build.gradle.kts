@@ -24,8 +24,8 @@ android {
         applicationId = "com.playbox.tv"
         minSdk = 26
         targetSdk = 36
-        versionCode = 45
-        versionName = "2.1.4"
+        versionCode = 46
+        versionName = "2.1.5"
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
     }
 
@@ -146,7 +146,7 @@ dependencies {
     // Patch 7: LibVLC — the second engine, for formats Media3 cannot
     // play, and for audio/subtitle delay, deinterlace, video adjust,
     // volume above 100% and chapters.
-    implementation("org.videolan.android:libvlc-all:3.7.8")
+    implementation("org.videolan.android:libvlc-all:3.7.0")
     // Patch 7: FTP (Apache Commons Net — its group is commons-net,
     // not org.apache.commons) and SFTP (JSch fork) browsing.
     implementation("commons-net:commons-net:3.13.0")
