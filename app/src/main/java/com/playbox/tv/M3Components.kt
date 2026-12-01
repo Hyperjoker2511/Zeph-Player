@@ -724,6 +724,44 @@ internal fun M3EngineDoor(
     }
 }
 
+/** 2.1.4: the per-file VLC decoding door — the same segmented
+ * shape as M3EngineDoor, for the decoder mode. Global (null) means
+ * no per-file pin: the file follows the Settings default. Full /
+ * Decode / Off pin the mode for this file only. */
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+internal fun M3HwDecDoor(
+    choice: String?,
+    onChoice: (String?) -> Unit,
+    modifier: Modifier = Modifier
+) {
+    SingleChoiceSegmentedButtonRow(modifier = modifier) {
+        val options = listOf(
+            "Global" to null,
+            "Full" to "full",
+            "Decode" to "decode",
+            "Off" to "off"
+        )
+        options.forEachIndexed { index, (label, mode) ->
+            SegmentedButton(
+                selected = choice == mode,
+                onClick = { onChoice(mode) },
+                shape = SegmentedButtonDefaults.itemShape(index = index, count = options.size),
+                icon = {
+                    if (choice == mode) {
+                        Icon(
+                            Icons.Filled.Check, contentDescription = null,
+                            modifier = Modifier.size(18.dp)
+                        )
+                    }
+                }
+            ) {
+                Text(label, style = MaterialTheme.typography.labelLarge)
+            }
+        }
+    }
+}
+
 /** The shared TV top bar (S12): 52dp primaryContainer logo tile +
  * screen name 26sp semibold + clock pill. Every TV screen draws
  * this same bar — Home ("Zeph Player"), Library, Search, Sources,
