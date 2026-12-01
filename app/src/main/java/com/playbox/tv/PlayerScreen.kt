@@ -972,10 +972,13 @@ internal fun PlayerScreen(item: VideoItem, queue: List<VideoItem>, fromStart: Bo
 
     fun pokeControls() { showControls = true; interactionTick++ }
     fun seekBy(delta: Long) {
-        // 2.0.9 (review A3): coalesce — accumulate a pending
-        // target (base = outstanding pending target, else current
-        // position), show it immediately, and fire ONE seek after
-        // ~400ms of quiet. Absolute seek-bar taps stay direct
+        // 2.1.4 (VLC comparison): the seek fires IMMEDIATELY, like
+        // the VLC screen since 2.1.3 and like the official VLC app.
+        // The old code waited 400ms of quiet before issuing
+        // seekTo — that wait was the lag on every ±10s skip. The
+        // job still coalesces rapid presses to the latest target
+        // (the previous job is cancelled), and the settle windows
+        // still guard the poll. Absolute seek-bar taps stay direct
         // (their own handlers); A-B repeat, replay and the
         // pending-resume seek are separate paths and do not go
         // through here.
@@ -983,12 +986,11 @@ internal fun PlayerScreen(item: VideoItem, queue: List<VideoItem>, fromStart: Bo
         val target = SeekHelper.clampSeek(base, delta, durationMs)
         pendingSeekTarget = target
         positionMs = target
-        // Hold the poll off through the coalescing window + the 1s
-        // settle, so it cannot overwrite the optimistic target.
+        // Hold the poll off through the 1s settle, so it cannot
+        // overwrite the optimistic target.
         seekSettleUntilMs = System.currentTimeMillis() + 1400L
         pendingSeekJob?.cancel()
         pendingSeekJob = seekScope.launch {
-            delay(400L)
             player.seekTo(target)
             // 2.1.0: the seek is really issued now — watch it.
             seekWatchTarget = target
