@@ -615,20 +615,25 @@ private fun PlayBoxApp() {
                     trail = crashTrail,
                     onContinue = {
                         CrashLog.clear(context)
-                        // 2.0.10: pin the dead file BEFORE clearing
-                        // the marker — clearing first re-enables VLC
-                        // and the note's promise ("opened in Media3")
-                        // becomes a lie, which is what the user saw.
-                        // The file stays on Media3 until the user
-                        // changes it back, and if they do switch it
-                        // to VLC it uses Off (software) so the
-                        // MediaCodec crash cannot repeat.
+                        // 2.1.3: step-down ladder — a VLC death
+                        // steps the file DOWN one rung and keeps it
+                        // on VLC; only a death in Off (software)
+                        // routes to Media3. Full -> Decode,
+                        // Decode -> Off, Off -> Media3. Each crash
+                        // strictly lowers the rung, so no crash
+                        // loop, and the file stays on the engine
+                        // that skips best in the strongest mode
+                        // that survives. Pin the dead file BEFORE
+                        // clearing the marker (2.0.10) — clearing
+                        // first re-enables VLC and the note's
+                        // promise becomes a lie.
                         val deadPath = lastVlcAttemptPath(context)
                         val deadMode = vlcDeath?.second
                         if (deadPath != null) {
-                            chooseEngine(context, deadPath, PlayerEngine.MEDIA3)
-                            if (deadMode == "decode" || deadMode == "full") {
-                                chooseHwDec(context, deadPath, "off")
+                            when (deadMode) {
+                                "full" -> chooseHwDec(context, deadPath, "decode")
+                                "decode" -> chooseHwDec(context, deadPath, "off")
+                                else -> chooseEngine(context, deadPath, PlayerEngine.MEDIA3)
                             }
                         }
                         clearVlcAttempt(context)
