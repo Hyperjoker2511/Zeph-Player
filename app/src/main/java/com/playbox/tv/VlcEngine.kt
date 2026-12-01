@@ -261,6 +261,43 @@ internal fun chooseHwDec(context: Context, path: String, mode: String?) {
     edit.apply()
 }
 
+/** 2.1.4: when the user deliberately switches a file TO VLC, a stale
+ * "off" pin left by the old (pre-2.1.3) crash recovery must not keep
+ * the file in software mode — the pin was the recovery's, not a
+ * choice, and there was no UI to remove it. Only clears an "off"
+ * pin; a "decode" pin (a real step-down) is left alone. Call only
+ * from a genuine user switch to VLC, never from an open. */
+internal fun clearStaleOffPinOnVlcSwitch(context: Context, path: String) {
+    if (chosenHwDec(context, path) == "off") chooseHwDec(context, path, null)
+}
+
+/** 2.1.4 (one-time): the pre-2.1.3 crash recovery pinned a dead file
+ * to engine Media3 AND hwDec "off", and there was no UI to remove
+ * that pin — so a file could never reach the fixed VLC Full mode
+ * again, and switching its engine to VLC still played it in
+ * software mode. This migration clears the "off" pin on every file
+ * whose engine pin is Media3 (the old recovery's signature), so the
+ * global mode (now "full") applies when the file next plays on VLC.
+ * It runs once (flag in playbox_settings) so pins the 2.1.3 ladder
+ * sets later are never touched. The engine pin is left alone — the
+ * file stays on Media3 until the user switches it. */
+internal fun migrateStaleHwDecPins(context: Context) {
+    val prefs = context.getSharedPreferences("playbox_settings", Context.MODE_PRIVATE)
+    if (prefs.getBoolean("hwdec_pins_migrated_214", false)) return
+    val hwdec = context.getSharedPreferences(HWDEC_PREFS, Context.MODE_PRIVATE)
+    val engine = context.getSharedPreferences(ENGINE_PREFS, Context.MODE_PRIVATE)
+    val edit = hwdec.edit()
+    var changed = false
+    hwdec.all.forEach { (path, mode) ->
+        if (mode == "off" && engine.getString(path, null) == "media3") {
+            edit.remove(path)
+            changed = true
+        }
+    }
+    if (changed) edit.apply()
+    prefs.edit().putBoolean("hwdec_pins_migrated_214", true).apply()
+}
+
 /** The VLC player is starting — record the attempt.
  * 1.4.0: commit(), not apply(). The marker's whole job is to
  * survive the process dying; apply() only queues the disk write,
@@ -593,7 +630,7 @@ internal class VlcEngine(
     /** Play a file path or a URL (http/https/ftp/sftp/smb/nfs/content).
      * Deinterlace and rotation are media options, so they apply from
      * the first frame. Changing either needs a re-play, not a restart. */
-    fun play(path: String, deinterlace: Boolean, deinterlaceMode: String, rotation: Int) {
+    fun play(path: String, deinterlace: Boolean, deinterlaceMode: String, rotation: Int, startAtMs: Long = 0L) {
         val uri = when {
             path.startsWith("http://") || path.startsWith("https://") ||
                 path.startsWith("ftp://") || path.startsWith("sftp://") ||
@@ -624,6 +661,18 @@ internal class VlcEngine(
         }
         // "full": no :codec: option — libvlc probes, like the
         // official VLC app's default.
+        // 2.1.4 (VLC comparison): resume the official VLC way —
+        // bake the saved position into the media BEFORE playback
+        // starts (:start-time, in seconds), so the first frame IS
+        // the resume point. Zeph used to resume with a post-play
+        // setTime, retried 3 times — a seek that can be dropped
+        // when the input is slow (software mode) or the player is
+        // not ready. The post-play pendingSeekMs retry stays as
+        // the fallback for a restart that replays without a fresh
+        // start time.
+        if (startAtMs > 0L) {
+            media.addOption(":start-time=${startAtMs / 1000L}")
+        }
         if (deinterlace) {
             media.addOption(":deinterlace=1")
             media.addOption(":deinterlace-mode=$deinterlaceMode")
