@@ -98,6 +98,11 @@ class MainActivity : ComponentActivity() {
         // else can throw — it is the only witness a native death
         // leaves behind (see CrashNote.kt).
         CrashLog.install(this)
+        // 2.1.4: one-time repair of the pins the pre-2.1.3 crash
+        // recovery left behind (engine Media3 + hwDec Off, with no
+        // UI to remove them) — see migrateStaleHwDecPins. Runs
+        // before anything can open a file.
+        migrateStaleHwDecPins(this)
         handleViewIntent(intent)
         // Patch 4: the DLNA renderer starts with the app and stops
         // when it closes (unless "Keep discoverable when closed" is
@@ -733,12 +738,21 @@ private fun PlayBoxApp() {
                         startSpeed = playStartSpeed,
                         onExit = { playing = null; playFromStart = false; playStartSpeed = null },
                         onPlayNext = { next -> playing = next; playFromStart = false; playStartSpeed = null },
-                        onSwitchEngine = { engineOverride = item.path to PlayerEngine.VLC },
+                        // 2.1.4: a genuine switch TO VLC clears a stale
+                        // "off" pin (the old crash recovery's) so the
+                        // file plays in the global mode (Full) instead
+                        // of software. The dock door below does the
+                        // same when it picks VLC.
+                        onSwitchEngine = {
+                            clearStaleOffPinOnVlcSwitch(context, item.path)
+                            engineOverride = item.path to PlayerEngine.VLC
+                        },
                         onEnterPip = enterPip,
                         // v5: the dock's engine door — Auto clears the
                         // override (the default + format rules decide),
                         // Media3 / VLC switch to that engine now.
                         onEngineDoor = { eng ->
+                            if (eng == PlayerEngine.VLC) clearStaleOffPinOnVlcSwitch(context, item.path)
                             engineOverride = if (eng == null) null else item.path to eng
                         },
                         // 1.4.5 Patch B: Media3 failed to play this
