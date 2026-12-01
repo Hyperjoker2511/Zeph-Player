@@ -150,6 +150,12 @@ internal fun VlcPlayerScreen(
     var subsOn by remember { mutableStateOf(settings.getBoolean("subtitles_on", true)) }
     var interactionTick by remember { mutableStateOf(0) }
     var pendingSeekMs by remember(item) { mutableStateOf(0L) }
+    // 2.1.4 (:start-time resume): the resume target for the FIRST
+    // play of this item, baked into the media before playback
+    // starts — the official VLC app's resume. Set only on a fresh
+    // open (see the setup effect); engine rebuilds for the same
+    // item keep it 0, so the player continues where it was.
+    var resumeStartMs by remember(item) { mutableStateOf(0L) }
     // 2.0.9 (review A4): retry count for the pending resume seek
     // — a setTime issued before the input is ready must not be
     // lost. The poll re-issues it (up to 3 times) until the player
@@ -407,7 +413,11 @@ internal fun VlcPlayerScreen(
     // Media3) — the per-file mode wins over the global setting,
     // so the crash cannot repeat in the same mode. Files without
     // a per-file mode use the global setting as before.
-    val hwDecMode = chosenHwDec(context, item.path) ?: hwDecPref(context)
+    // 2.1.4: state, not a plain read — the gear's Decoder section can
+    // change the per-file mode, and the engine (remembered on this
+    // value) rebuilds in the new mode. Keyed on the item so a new
+    // file re-reads its own pin.
+    var hwDecMode by remember(item) { mutableStateOf(chosenHwDec(context, item.path) ?: hwDecPref(context)) }
     val engine = remember(restartNonce, hwDecMode) {
         // 2.0.9 (review C1): name the suspect — the file and the
         // decoding mode go into the guard marker with the attempt.
@@ -561,7 +571,16 @@ internal fun VlcPlayerScreen(
             // from-start intent) or when it was playing. A
             // reconnect for the same paused item stays paused.
             val vlcSetupKey = "${item.path}|$fromStart"
-            pendingPlay = isPlaying || lastVlcSetupKey.value != vlcSetupKey
+            // 2.1.4 (:start-time resume): on a FRESH open of this item,
+            // the resume target rides into play() as :start-time, so the
+            // first frame IS the resume point. On an engine rebuild for
+            // the same item (brightness / decoder change), the player
+            // continues where it was — re-applying the saved position
+            // would jump it back. The post-play pendingSeekMs retry
+            // stays as the fallback.
+            val isNewSetup = lastVlcSetupKey.value != vlcSetupKey
+            resumeStartMs = if (isNewSetup) pendingSeekMs else 0L
+            pendingPlay = isPlaying || isNewSetup
             lastVlcSetupKey.value = vlcSetupKey
         }
     }
@@ -573,7 +592,10 @@ internal fun VlcPlayerScreen(
     LaunchedEffect(engine, surfaceReady, pendingPlay) {
         val e = engine
         if (e != null && surfaceReady && pendingPlay) {
-            runCatching { e.play(item.path, deinterlaceOn, deinterlaceMode, rotation) }
+            runCatching { e.play(item.path, deinterlaceOn, deinterlaceMode, rotation, startAtMs = resumeStartMs) }
+            // Consume the start time — a later re-play (deinterlace /
+            // rotation) must not jump back to the resume point.
+            resumeStartMs = 0L
             CrashLog.step(context, "vlc: play called for ${item.name}")
             pendingPlay = false
         }
@@ -746,6 +768,17 @@ internal fun VlcPlayerScreen(
 
     fun pokeControls() { showControls = true; interactionTick++ }
     fun seekBy(delta: Long) {
+        // 2.1.4: do not fire a seek the input cannot honour — the
+        // official VLC app checks its seekable flag before seeking,
+        // and a setTime issued before the input is seekable vanishes
+        // silently. Say so once instead of pretending the jump
+        // happened; the user can press again once it is ready.
+        val seekPlayer = engine?.player
+        if (seekPlayer != null && runCatching { !seekPlayer.isSeekable }.getOrDefault(false)) {
+            status = "Not ready to skip yet — try again in a moment"
+            pokeControls()
+            return
+        }
         // 2.1.3 (VLC comparison): the seek fires IMMEDIATELY.
         // The official VLC app seeks at once on every skip; Zeph
         // waited 400ms of quiet before issuing setTime, and that
@@ -1419,6 +1452,22 @@ internal fun VlcPlayerScreen(
                     onSwitchEngine = {
                         runCatching { saveResumePosition(context, item.path, positionMs, durationMs) }
                         onSwitchEngine(positionMs)
+                    },
+                    // 2.1.4: the per-file decoder mode, changeable from
+                    // the gear. A change rebuilds the engine (new
+                    // LibVLC options) — the file restarts in the new
+                    // mode and resumes where it was.
+                    hwDecMode = chosenHwDec(context, item.path),
+                    onHwDecMode = { mode ->
+                        chooseHwDec(context, item.path, mode)
+                        hwDecMode = mode ?: hwDecPref(context)
+                        status = when (mode) {
+                            null -> "Decoder: following Settings (${hwDecPref(context)})"
+                            "full" -> "Decoder: Full — the VLC app's default"
+                            "decode" -> "Decoder: Decode — hardware, direct rendering off"
+                            else -> "Decoder: Off — software"
+                        }
+                        pokeControls()
                     },
                     onEnterPip = onEnterPip,
                     // Patch 1.3.1: Lock, Save Playlist, Play as audio,
