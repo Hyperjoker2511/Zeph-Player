@@ -83,8 +83,20 @@ internal fun saveResumePosition(context: Context, path: String, posMs: Long, dur
         prefs.edit().putLong(ResumeStore.keyFor(path), posMs).apply()
         recordWatchTime(context, path)
     } else {
-        prefs.edit().remove(ResumeStore.keyFor(path)).apply()
-        clearWatchTime(context, path)
+        // 2.1.4: never delete a saved position on a bad save. The old
+        // code removed the key whenever the position was not
+        // resumable — so opening a video and exiting within 5s ERASED
+        // the position a 20-minute watch had saved, and the next open
+        // started from the beginning. Only a genuinely finished video
+        // (within 10s of the end, known duration) clears the position;
+        // a short or zero position keeps whatever was stored. This is
+        // the official VLC app's guard (never save 0 over a real
+        // position). "Play from start" still clears explicitly via
+        // clearResumePosition.
+        if (durationMs > 0L && posMs > 0L && posMs >= durationMs - 10_000L) {
+            prefs.edit().remove(ResumeStore.keyFor(path)).apply()
+            clearWatchTime(context, path)
+        }
     }
 }
 
