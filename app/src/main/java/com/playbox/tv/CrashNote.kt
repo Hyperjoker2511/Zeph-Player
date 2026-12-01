@@ -152,9 +152,12 @@ internal fun CrashNoteScreen(
             },
             fontSize = 20.sp, color = Muted
         )
-        // 2.0.9 (review D5): the guard fired — VLC died on the last
-        // video, so this one opens in Media3. Name the file and the
-        // decoding mode so the crash becomes evidence, not a mystery.
+        // 2.1.3 (step-down ladder): the guard fired — VLC died on
+        // the last video, so the file steps DOWN one rung and stays
+        // on VLC unless it died in software mode. Name the file
+        // and the decoding mode so the crash becomes evidence, not
+        // a mystery — and say what actually happens next, or the
+        // note is a lie.
         if (vlcDeath != null) {
             Spacer(modifier = Modifier.height(16.dp))
             Text(
@@ -162,7 +165,11 @@ internal fun CrashNoteScreen(
                     append("VLC crashed on the last video")
                     if (vlcDeath.first != null) append(" (${vlcDeath.first})")
                     if (vlcDeath.second != null) append(" in ${vlcDeath.second} mode")
-                    append(", so this one opened in Media3 instead — change it back anytime.")
+                    when (vlcDeath.second) {
+                        "full" -> append(", so this one will open on VLC in Decode mode instead — change it back anytime.")
+                        "decode" -> append(", so this one will open on VLC in software mode instead — change it back anytime.")
+                        else -> append(", so this one opened in Media3 instead — change it back anytime.")
+                    }
                 },
                 fontSize = 20.sp, color = White
             )
