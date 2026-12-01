@@ -258,6 +258,11 @@ internal fun M3DetailsScreen(
     // Per-file player door (null = Auto — the Settings default and
     // the format rules decide), same pref as before.
     var engineChoice by remember { mutableStateOf(chosenEngine(context, item.path)) }
+    // 2.1.4: per-file VLC decoding mode (null = Global — the Settings
+    // default). Before this, the mode pin set by a crash recovery
+    // could never be changed: no UI called chooseHwDec, so a file
+    // pinned to Off stayed in software mode forever.
+    var hwDecChoice by remember { mutableStateOf(chosenHwDec(context, item.path)) }
     val upNext = remember(list, item.path) {
         val idx = list.indexOfFirst { it.path == item.path }
         if (idx < 0) list.take(6)
@@ -443,6 +448,16 @@ internal fun M3DetailsScreen(
                 M3EngineDoor(
                     choice = engineChoice,
                     onChoice = { engine ->
+                        // 2.1.4: a genuine switch TO VLC clears a stale
+                        // "off" pin (the old crash recovery's) so the
+                        // file plays in the global mode (Full) instead
+                        // of software. Re-selecting the engine it is
+                        // already on does not clear anything — a
+                        // "decode" step-down is a real choice.
+                        if (engine == PlayerEngine.VLC && engineChoice != PlayerEngine.VLC) {
+                            clearStaleOffPinOnVlcSwitch(context, item.path)
+                            hwDecChoice = null
+                        }
                         engineChoice = engine
                         chooseEngine(context, item.path, engine)
                     },
@@ -451,6 +466,38 @@ internal fun M3DetailsScreen(
                 Spacer(modifier = Modifier.height(8.dp))
                 Text(
                     "Auto is the default: Media3 leads, and VLC steps in on its own for network shares and formats Media3 can't play. Per file you can pin Media3 or VLC instead — Auto, Media3 or VLC, the choice is remembered.",
+                    fontSize = 13.sp,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                )
+                Spacer(modifier = Modifier.height(24.dp))
+            }
+            // Decoder (2.1.4): the VLC decoding mode for this file.
+            // Full is the VLC app's default; Decode steps down if
+            // Full crashes; Off is software. Global follows Settings.
+            item {
+                Text(
+                    "Decoder — VLC decoding for this file",
+                    fontSize = 14.sp,
+                    fontWeight = FontWeight.Bold,
+                    color = MaterialTheme.colorScheme.onSurface
+                )
+                Spacer(modifier = Modifier.height(8.dp))
+                M3HwDecDoor(
+                    choice = hwDecChoice,
+                    onChoice = { mode ->
+                        hwDecChoice = mode
+                        chooseHwDec(context, item.path, mode)
+                    },
+                    modifier = Modifier.fillMaxWidth()
+                )
+                Spacer(modifier = Modifier.height(8.dp))
+                Text(
+                    "Using: " + when (hwDecChoice) {
+                        null -> hwDecPref(context).replaceFirstChar { it.uppercase() } + " (from Settings)"
+                        "full" -> "Full — the VLC app's default"
+                        "decode" -> "Decode — hardware, direct rendering off"
+                        else -> "Off — software decoding"
+                    } + ". Applies when this file plays on VLC.",
                     fontSize = 13.sp,
                     color = MaterialTheme.colorScheme.onSurfaceVariant
                 )
