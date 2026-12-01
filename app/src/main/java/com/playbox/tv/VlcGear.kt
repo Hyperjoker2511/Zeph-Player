@@ -101,6 +101,11 @@ internal fun VlcGearSheet(
     chapters: List<MediaPlayer.Chapter>,
     onChapter: (Int) -> Unit,
     onSwitchEngine: () -> Unit,
+    // 2.1.4: the per-file decoder pin (null = Global, follows
+    // Settings) and its change callback, so the mode can be changed
+    // from inside the player — before this, no UI could change it.
+    hwDecMode: String?,
+    onHwDecMode: (String?) -> Unit,
     onEnterPip: () -> Unit,
     onLock: () -> Unit,
     onSavePlaylist: () -> Unit,
@@ -111,6 +116,15 @@ internal fun VlcGearSheet(
     focusRequester: FocusRequester
 ) {
     val context = LocalContext.current
+    // 2.1.4: the effective decoder mode for the summary row and the
+    // Global radio sub — the per-file pin when one exists, else the
+    // Settings default.
+    val effectiveHwDec = hwDecMode ?: hwDecPref(context)
+    val hwDecLabel = when (effectiveHwDec) {
+        "full" -> "Full"
+        "decode" -> "Decode"
+        else -> "Off"
+    }
     // null = the main list; otherwise the open sub-list.
     var section by remember { mutableStateOf<String?>(null) }
     // M14 (2.0.1): Close is reachable via Up from the first row.
@@ -196,7 +210,7 @@ internal fun VlcGearSheet(
                         M3SettingsRow("Playback speed", speedSummary) { section = "speed" }
                     }
                     item {
-                        M3SettingsRow("Decoder", "LibVLC · Switch to Media3") { section = "decoder" }
+                        M3SettingsRow("Decoder", "LibVLC · $hwDecLabel") { section = "decoder" }
                     }
                     item {
                         M3SettingsRow("Resize mode", resizeSummary) { section = "resize" }
@@ -365,6 +379,24 @@ internal fun VlcGearSheet(
                             M3GearButton("Switch to Media3") { onSwitchEngine() }
                             Spacer(modifier = Modifier.height(8.dp))
                             Text("Media3 is the lighter engine — use it when this file plays fine on it.", fontSize = 16.sp, color = Muted)
+                        }
+                    }
+                    item {
+                        M3GearSection("Decoding for this file") {
+                            listOf(
+                                null to ("Global" to "Follows Settings — $hwDecLabel"),
+                                "full" to ("Full" to "The VLC app's default — fastest"),
+                                "decode" to ("Decode" to "Hardware, direct rendering off"),
+                                "off" to ("Off" to "Software decoding — slowest")
+                            ).forEach { (mode, labels) ->
+                                val (label, sub) = labels
+                                M3PlayerSheetRadioRow(
+                                    option = M3PlayerSheetOption("hwdec$mode", label, sub, hwDecMode == mode),
+                                    onClick = { onHwDecMode(mode) }
+                                )
+                            }
+                            Spacer(modifier = Modifier.height(8.dp))
+                            Text("Changing the decoder restarts this file in the new mode, at the saved position.", fontSize = 16.sp, color = Muted)
                         }
                     }
                 }
