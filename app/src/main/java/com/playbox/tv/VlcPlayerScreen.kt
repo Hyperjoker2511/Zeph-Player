@@ -417,7 +417,15 @@ internal fun VlcPlayerScreen(
         // 2.0.9 (review C1): name the suspect — the file and the
         // decoding mode go into the guard marker with the attempt.
         markVlcAttempt(context, item.path, hwDecMode)
-        runCatching {
+        // 2.1.7 (breadcrumb): split the construction window. If the
+        // next crash shows "libs loading" but not "engine built", the
+        // death is inside VlcEngine(...) — LibVLC()/MediaPlayer()
+        // native construction or loadLibraries' System.exit(1). If
+        // "engine built" shows, construction survived and the death
+        // is in attach() or a later effect. Steps commit
+        // synchronously, so a recorded step survives the death.
+        CrashLog.step(context, "vlc: libs loading")
+        val built = runCatching {
             // 2.1.0 (review C2, finished): hwDecMode goes INTO the
             // engine — the LibVLC options are built from it and the
             // engine stores it for play()'s ":codec=" choice. In
@@ -432,6 +440,10 @@ internal fun VlcPlayerScreen(
                 latestOnEvent.value(eventType)
             }
         }.getOrNull()
+        if (built != null) {
+            CrashLog.step(context, "vlc: engine built")
+        }
+        built
     }
     LaunchedEffect(engine) { engineRef = engine }
     DisposableEffect(engine) {
