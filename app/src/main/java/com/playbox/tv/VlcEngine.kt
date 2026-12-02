@@ -7,12 +7,19 @@ import android.media.AudioManager
 import android.net.Uri
 import android.os.Handler
 import android.os.Looper
-import android.view.SurfaceView
 import org.videolan.libvlc.LibVLC
 import org.videolan.libvlc.Media
 import org.videolan.libvlc.MediaPlayer
+import org.videolan.libvlc.util.VLCVideoLayout
 import java.io.File
 import kotlin.math.roundToInt
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.cancel
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 
 // ---------- Patch 7 (LibVLC engine) ----------
 // The second engine, for the files Media3 cannot play and for the
@@ -408,38 +415,69 @@ internal fun adjustOptions(brightness: Float, contrast: Float, saturation: Float
  * options. The default keeps the old behaviour for callers
  * that have no per-file mode. */
 internal fun libVlcOptions(context: Context, mode: String = hwDecPref(context)): List<String> {
-    val options = when (mode) {
-        // 2.1.3 (VLC comparison): Full is the official VLC app's
-        // DEFAULT (AUTOMATIC) — no forced HW options at all. The
-        // official app sets no --avcodec-hw, no --mediacodec-dr
-        // and no :codec: in its default mode; libvlc probes
-        // avcodec (capability 70) with avcodec-hw "any" (FFmpeg's
-        // mediacodec hwaccel). Zeph's old Full forced the
-        // standalone mediacodec_ndk module first and turned
-        // direct rendering on — the path that dies natively on
-        // this box's 10-bit HEVC. Full now lets libvlc choose,
-        // exactly like the app that plays the file.
-        "full" -> emptyList()
-        "off" -> listOf("--avcodec-hw=none")
-        else -> listOf("--avcodec-hw=mediacodec", "--no-mediacodec-dr")
-    }.toMutableList()
-    // 2.1.0 (audit N28): audio passthrough. "--spdif" is libvlc's
-    // core audio option (libvlc-module.c: add_bool "spdif",
-    // "Force S/PDIF support") — with it, the audio output keeps
-    // an encoded Dolby / DTS stream encoded and hands it to the
-    // device output for the receiver to decode, instead of
-    // decoding and downmixing it in the player. Read from the
-    // Settings pref at engine construction, like the decoding
-    // mode above. Scope, stated plainly: this switch controls
-    // the VLC engine. Media3 has no equivalent app-level lever
-    // in media3 1.11 — its DefaultAudioSink passes an encoded
+    // 2.1.6 (B1): the official VLC 3.7.1 app's default option
+    // list (VLCOptions.kt:162-242), built the same way — the
+    // values below are the defaults official passes on a TV.
+    // Zeph's old Full passed an EMPTY list; empty is a legal
+    // input, but it is the only differing input to the call
+    // that dies on this box, so Full now passes official's
+    // list and the mode layer goes on top of it.
+    val options = mutableListOf(
+        "--audio-time-stretch",
+        // Official computes the deblocking value from the
+        // machine (VLCOptions.getDeblocking): 1 for an ARM box
+        // with 4+ cores over 1.2 GHz, which is this box.
+        "--avcodec-skiploopfilter", "1",
+        "--avcodec-skip-frame", "0",
+        "--avcodec-skip-idct", "0",
+        "--subsdec-encoding", "",
+        "--stats",
+        "--audio-resampler", "soxr",
+        "--audiotrack-session-id=${audioSessionId(context)}",
+    )
+    // Subtitle style as GLOBAL LibVLC options (official:
+    // VLCOptions freetype-*), from Zeph's own style prefs —
+    // the per-play :freetype-* media options are gone (B3).
+    options += subtitleStyleGlobalOptions(context)
+    options += "--freetype-opacity=255"
+    options += "--freetype-shadow-color=0"
+    options += "--freetype-shadow-opacity=128"
+    options += "--freetype-outline-thickness=4"
+    options += "--freetype-outline-color=0"
+    options += "--freetype-outline-opacity=255"
+    options += "--keystore"
+    options += "file_crypt,none"
+    options += "--keystore-file"
+    options += File(context.getDir("keystore", Context.MODE_PRIVATE), "file").absolutePath
+    options += "-vv"
+    options += "--no-sout-chromecast-audio-passthrough"
+    options += "--sout-chromecast-conversion-quality=2"
+    options += "--sout-keep"
+    options += "--smb-force-v1"
+    options += "--preferred-resolution=-1"
+    // 2.1.3 (VLC comparison): the decoding-mode layer, on top
+    // of official's defaults. "full" adds nothing — official's
+    // AUTOMATIC forces nothing either; libvlc probes avcodec
+    // with avcodec-hw "any" (FFmpeg's mediacodec hwaccel).
+    // "decode" keeps the forced mediacodec_ndk list as the
+    // step-down rung, and "off" forces software avcodec.
+    when (mode) {
+        "off" -> options += "--avcodec-hw=none"
+        "decode" -> {
+            options += "--avcodec-hw=mediacodec"
+            options += "--no-mediacodec-dr"
+        }
+    }
+    // 2.1.6 (B6): passthrough is NO LONGER a LibVLC option.
+    // Official sets it on the player
+    // (player.setAudioDigitalOutputEnabled, see VlcEngine's
+    // init below) instead of passing "--spdif" at construction.
+    // Scope, stated plainly: this switch controls the VLC
+    // engine. Media3 has no equivalent app-level lever in
+    // media3 1.11 — its DefaultAudioSink passes an encoded
     // stream through whenever the connected TV / receiver
-    // reports support and decodes otherwise, regardless of this
-    // switch (the one override, DefaultAudioSink's static
-    // capabilities, is deprecated and ignored for a
-    // context-built sink), so there is nothing honest to wire
-    // on that side.
-    if (isPassthroughOn(context)) options += "--spdif"
+    // reports support and decodes otherwise, regardless of
+    // this switch, so there is nothing honest to wire there.
     // 2.1.0 (audit N29): replay gain. "audio-replay-gain-mode"
     // is libvlc's core audio option (libvlc-module.c:
     // add_string "audio-replay-gain-mode", values none / track /
@@ -487,6 +525,43 @@ internal fun subtitleStyleOptions(context: Context): List<String> {
     )
 }
 
+/** 2.1.6 (B1/B3): the subtitle style as GLOBAL LibVLC options
+ * (official VLCOptions freetype-*), from the same style prefs
+ * subtitleStyleOptions reads. The per-play :freetype-* media
+ * options are deleted (see play()) — official sets these once
+ * at construction, never per play. */
+internal fun subtitleStyleGlobalOptions(context: Context): List<String> {
+    val style = subStyle(context)
+    val relSize = (style.sizeSp / 24f * 16f).roundToInt().coerceIn(8, 32)
+    val color = when (style.color) {
+        androidx.compose.ui.graphics.Color.Yellow -> 16776960 // 0xFFFF00
+        androidx.compose.ui.graphics.Color.Cyan -> 65535 // 0x00FFFF
+        androidx.compose.ui.graphics.Color.Green -> 65280 // 0x00FF00
+        else -> 16777215 // 0xFFFFFF white
+    }
+    val bgOpacity = if (style.background != null) 128 else 0
+    return listOf(
+        "--freetype-rel-fontsize=$relSize",
+        "--freetype-color=$color",
+        "--freetype-background-opacity=$bgOpacity",
+        "--freetype-background-color=0"
+    )
+}
+
+/** 2.1.6 (B1): the audiotrack session id official passes as
+ * --audiotrack-session-id (VLCOptions.kt) — generated once per
+ * process, like official's audiotrackSessionId lazy var. */
+private var cachedAudioSessionId = 0
+internal fun audioSessionId(context: Context): Int {
+    if (cachedAudioSessionId == 0) {
+        cachedAudioSessionId = runCatching {
+            (context.applicationContext.getSystemService(Context.AUDIO_SERVICE) as AudioManager)
+                .generateAudioSessionId()
+        }.getOrNull() ?: 0
+    }
+    return cachedAudioSessionId
+}
+
 // 2.1.3 (VLC comparison): one LibVLC per app session, like the
 // official app's VLCInstance singleton. Before this, every play /
 // restart / mode change built a brand-new LibVLC from scratch
@@ -511,7 +586,15 @@ private object LibVlcCache {
         if (refs == 0) {
             current?.second?.let { runCatching { it.release() } }
         }
-        val created = LibVLC(context.applicationContext, options)
+        // 2.1.6 (B0): LibVLC's constructor MUTATES the list it is
+        // given (LibVLC.java: it appends --aout and
+        // --android-display-chroma/RV16). The cache key IS that
+        // list, so passing it straight in poisoned the key — the
+        // stored list never equalled a freshly built one, the cache
+        // missed on every open, and every play paid a cold
+        // libvlc_new. Pass a copy; the key stays clean and the
+        // cache actually hits.
+        val created = LibVLC(context.applicationContext, options.toMutableList())
         cached = options to created
         refs = 1
         return created
@@ -551,6 +634,17 @@ internal class VlcEngine(
     private val libVlc: LibVLC = LibVlcCache.acquire(context.applicationContext, options)
     val player: MediaPlayer = MediaPlayer(libVlc).apply {
         setEventListener { event -> mainHandler.post { onEvent(event.type) } }
+    }
+    // 2.1.6 (B4/B10): play() assigns the media on IO, so the
+    // engine owns a scope for it; cancelled in release().
+    private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
+    private var playJob: Job? = null
+
+    init {
+        // 2.1.6 (B6): passthrough the official way — on the
+        // player, not a LibVLC option. Re-applied in play()
+        // too: the binding resets the audio output on stop().
+        runCatching { player.setAudioDigitalOutputEnabled(isPassthroughOn(context)) }
     }
 
     // M5 (2.0.1): VLC audio focus. Media3 requests focus
@@ -599,9 +693,10 @@ internal class VlcEngine(
 
     private fun requestAudioFocus() {
         val req = AudioFocusRequest.Builder(AudioManager.AUDIOFOCUS_GAIN)
+            // 2.1.6 (B6): content-type only, like official's
+            // VLCAudioFocusHelper — no setUsage.
             .setAudioAttributes(
                 AudioAttributes.Builder()
-                    .setUsage(AudioAttributes.USAGE_MEDIA)
                     .setContentType(AudioAttributes.CONTENT_TYPE_MOVIE)
                     .build()
             )
@@ -618,100 +713,124 @@ internal class VlcEngine(
         wasPlayingBeforeFocusLoss = false
     }
 
-    fun attach(surfaceView: SurfaceView) {
-        player.vlcVout.setVideoView(surfaceView)
-        player.vlcVout.attachViews()
+    // 2.1.6 (B5): attach the official way — the binding's
+    // VLCVideoLayout (video + subtitle SurfaceViews) via
+    // MediaPlayer.attachViews, which builds a VideoHelper:
+    // it inflates both surfaces, resizes them on layout
+    // changes and enables the video track. The old raw
+    // IVLCVout path attached the video surface only, with no
+    // subtitle surface and no layout listener — and it left
+    // setVideoScale a silent no-op (mVideoHelper == null).
+    fun attach(videoLayout: VLCVideoLayout) {
+        player.attachViews(videoLayout, null, true, false)
     }
 
     fun detach() {
-        runCatching { player.vlcVout.detachViews() }
+        runCatching { player.detachViews() }
     }
 
     /** Play a file path or a URL (http/https/ftp/sftp/smb/nfs/content).
      * Deinterlace and rotation are media options, so they apply from
-     * the first frame. Changing either needs a re-play, not a restart. */
-    fun play(path: String, deinterlace: Boolean, deinterlaceMode: String, rotation: Int, startAtMs: Long = 0L) {
-        val uri = when {
-            path.startsWith("http://") || path.startsWith("https://") ||
-                path.startsWith("ftp://") || path.startsWith("sftp://") ||
-                path.startsWith("smb://") || path.startsWith("nfs://") ||
-                path.startsWith("content://") -> Uri.parse(path)
-            else -> Uri.fromFile(File(path))
-        }
-        val media = Media(libVlc, uri)
-        // 2.1.3 (VLC comparison) — CORRECTION to the 2.0.10 note
-        // that was here: the VLC app does NOT put mediacodec_ndk
-        // first in its DEFAULT mode. Its default is AUTOMATIC,
-        // which forces nothing — libvlc probes avcodec
-        // (capability 70) with avcodec-hw "any" (FFmpeg's
-        // mediacodec hwaccel). The app reaches mediacodec_ndk
-        // only via Media.setHWDecoderEnabled, in its FULL and
-        // DECODING modes. So Zeph's Full now adds NO :codec:
-        // option (the official default), Decode keeps the forced
-        // mediacodec_ndk list as the step-down rung, and Off
-        // forces software avcodec.
-        // 2.1.0: hwDecMode (the effective mode stored at
-        // construction), NOT a fresh hwDecPref read — see the
-        // constructor note. A per-file Off pin now really does
-        // force the software decoder for this file.
-        if (hwDecMode == "off") {
-            media.addOption(":codec=avcodec")
-        } else if (hwDecMode == "decode") {
-            media.addOption(":codec=mediacodec_ndk,mediacodec_jni,mediacodec,avcodec")
-        }
-        // "full": no :codec: option — libvlc probes, like the
-        // official VLC app's default.
-        // 2.1.4 (VLC comparison): resume the official VLC way —
-        // bake the saved position into the media BEFORE playback
-        // starts (:start-time, in seconds), so the first frame IS
-        // the resume point. Zeph used to resume with a post-play
-        // setTime, retried 3 times — a seek that can be dropped
-        // when the input is slow (software mode) or the player is
-        // not ready. The post-play pendingSeekMs retry stays as
-        // the fallback for a restart that replays without a fresh
-        // start time.
-        if (startAtMs > 0L) {
-            media.addOption(":start-time=${startAtMs / 1000L}")
-        }
-        if (deinterlace) {
-            media.addOption(":deinterlace=1")
-            media.addOption(":deinterlace-mode=$deinterlaceMode")
-        }
-        if (rotation != 0) {
-            // 2.1.0 (audit N37): the gear passes DEGREES (0 / 90 /
-            // 180 / 270), but libVLC's transform-type is an ENUM —
-            // 0 = 0°, 1 = 90°, 2 = 180°, 3 = 270°. Writing the
-            // degrees raw set an out-of-range value, so choosing a
-            // rotation never actually rotated. Map degrees to the
-            // enum here, and only add the filter when the mapped
-            // value is a real rotation.
-            val transformType = when (rotation) {
-                90 -> 1
-                180 -> 2
-                270 -> 3
-                else -> 0
+     * the first frame. Changing either needs a re-play, not a restart.
+     * 2.1.6 (B3/B4): the official VLC startPlayback sequence
+     * (PlayerController.startPlayback): the media is assigned on
+     * IO, the title display is disabled, then play. The saved
+     * setup (rate / volume / delays) is applied after the media
+     * is set — never on a fresh player with no media, the way
+     * the old setup effect did. The subtitle style is global
+     * now (B1), so no :freetype-* options here. */
+    fun play(path: String, deinterlace: Boolean, deinterlaceMode: String, rotation: Int, startAtMs: Long = 0L,
+             rate: Float = 1f, volumePct: Int = 100, audioDelayMs: Long = 0L, spuDelayMs: Long = 0L, eqPreset: Int = -1) {
+        playJob?.cancel()
+        playJob = scope.launch {
+            runCatching {
+                val uri = when {
+                    path.startsWith("http://") || path.startsWith("https://") ||
+                        path.startsWith("ftp://") || path.startsWith("sftp://") ||
+                        path.startsWith("smb://") || path.startsWith("nfs://") ||
+                        path.startsWith("content://") -> Uri.parse(path)
+                    else -> Uri.fromFile(File(path))
+                }
+                val media = Media(libVlc, uri)
+                // 2.1.0: hwDecMode (the effective mode stored at
+                // construction), NOT a fresh hwDecPref read — see the
+                // constructor note. A per-file Off pin now really does
+                // force the software decoder for this file.
+                if (hwDecMode == "off") {
+                    media.addOption(":codec=avcodec")
+                } else if (hwDecMode == "decode") {
+                    media.addOption(":codec=mediacodec_ndk,mediacodec_jni,mediacodec,avcodec")
+                }
+                // "full": no :codec: option — libvlc probes, like the
+                // official VLC app's default.
+                // 2.1.6 (B3/B9): :start-time ALWAYS, even 0 —
+                // official's PlaylistManager adds it on every play,
+                // so the first frame IS the resume point.
+                media.addOption(":start-time=${startAtMs / 1000L}")
+                media.addOption(":no-sout-chromecast-video")
+                if (deinterlace) {
+                    media.addOption(":deinterlace=1")
+                    media.addOption(":deinterlace-mode=$deinterlaceMode")
+                }
+                if (rotation != 0) {
+                    // 2.1.0 (audit N37): the gear passes DEGREES
+                    // (0 / 90 / 180 / 270), but libVLC's
+                    // transform-type is an ENUM — 0 = 0°, 1 = 90°,
+                    // 2 = 180°, 3 = 270°. Map degrees to the enum
+                    // here, and only add the filter when the mapped
+                    // value is a real rotation.
+                    val transformType = when (rotation) {
+                        90 -> 1
+                        180 -> 2
+                        270 -> 3
+                        else -> 0
+                    }
+                    if (transformType != 0) {
+                        media.addOption(":video-filter=transform")
+                        media.addOption(":transform-type=$transformType")
+                    }
+                }
+                withContext(Dispatchers.IO) {
+                    player.media = media
+                    // 2.1.6 (B8): the equalizer goes on after the
+                    // media is set, on IO, only when enabled —
+                    // official's PlayerController does the same.
+                    if (eqPreset >= 0) {
+                        player.setEqualizer(MediaPlayer.Equalizer.createFromPreset(eqPreset))
+                    }
+                    media.release()
+                }
+                // Setup on a player that HAS media now (see the
+                // class note above) — rate, volume and delays.
+                player.setRate(rate)
+                player.setVolume(clampVlcVolume(volumePct))
+                player.setAudioDelay(vlcDelayUs(audioDelayMs))
+                player.setSpuDelay(vlcDelayUs(spuDelayMs))
+                // 2.1.6 (B6): re-apply passthrough before play —
+                // the binding resets the audio output on stop().
+                player.setAudioDigitalOutputEnabled(isPassthroughOn(context))
+                CrashLog.step(context, "vlc: engine created, setup done")
+                player.setVideoTitleDisplay(MediaPlayer.Position.Disable, 0)
+                // M5: request audio focus before starting, so other
+                // apps duck/pause instead of playing over VLC.
+                requestAudioFocus()
+                player.play()
             }
-            if (transformType != 0) {
-                media.addOption(":video-filter=transform")
-                media.addOption(":transform-type=$transformType")
-            }
         }
-        // Subtitle style (Size / Colour / Background) — read fresh
-        // on every play, so a style changed in Settings applies to
-        // the next video without recreating the engine.
-        subtitleStyleOptions(context).forEach { media.addOption(it) }
-        player.media = media
-        media.release()
-        // M5: request audio focus before starting, so other apps
-        // duck/pause instead of playing over VLC.
-        requestAudioFocus()
-        player.play()
     }
 
     fun release() {
         abandonAudioFocus()
+        playJob?.cancel()
+        // 2.1.6 (B10): null the listener before anything is torn
+        // down, then stop; the player itself is released on IO,
+        // like official's PlayerController.release().
+        runCatching { player.setEventListener(null) }
         runCatching { player.stop() }
-        runCatching { player.release() }
-        LibVlcCache.release(libVlc)
+        CoroutineScope(Dispatchers.IO).launch {
+            runCatching { player.release() }
+            LibVlcCache.release(libVlc)
+        }
+        scope.cancel()
     }
 }
