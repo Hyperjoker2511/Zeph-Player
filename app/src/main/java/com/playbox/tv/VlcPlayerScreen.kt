@@ -1,13 +1,16 @@
 package com.playbox.tv
 
 import android.content.Context
-import android.media.MediaMetadataRetriever
 import android.net.Uri
 import android.util.Size
 import android.view.Gravity
-import android.view.SurfaceHolder
+import android.view.Surface
 import android.view.SurfaceView
+import android.view.View
+import android.view.ViewGroup
 import android.widget.FrameLayout
+import org.videolan.libvlc.interfaces.IMedia
+import org.videolan.libvlc.util.VLCVideoLayout
 import java.io.File
 import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.background
@@ -164,7 +167,9 @@ internal fun VlcPlayerScreen(
     var lastSavedMs by remember { mutableStateOf(0L) }
     var tracksVersion by remember { mutableStateOf(0) }
     var aspectMode by remember { mutableStateOf(AspectMode.FIT) }
-    var surfaceViewRef by remember { mutableStateOf<SurfaceView?>(null) }
+    // 2.1.6 (B5): the binding's VLCVideoLayout (video +
+    // subtitle SurfaceViews) replaces the raw SurfaceView.
+    var videoLayoutRef by remember { mutableStateOf<VLCVideoLayout?>(null) }
     // Patch 1.3.1: the surface is only ready once the holder says so
     // — attaching VLC before that is a native crash (the 1.3.0 bug).
     var surfaceReady by remember { mutableStateOf(false) }
@@ -221,18 +226,8 @@ internal fun VlcPlayerScreen(
             clearFrameRateMatch(activity)
         }
     }
-    // 2.1.0 (audit N27): auto frame-rate matching — when the
-    // Settings switch is on and the file's rate is known, prefer
-    // the display mode that matches it (see
-    // M3Helpers.applyFrameRateMatch). Restored on exit above.
-    LaunchedEffect(videoFps) {
-        // Rate unknown (yet, or a new file whose probe hasn't
-        // landed): drop any previous file's match rather than
-        // leaving its display mode in force.
-        if (afrOn) {
-            if (videoFps > 0f) applyFrameRateMatch(activity, videoFps) else clearFrameRateMatch(activity)
-        }
-    }
+    // 2.1.6 (B11): the AFR effect moved below the play effect
+    // (it needs the engine, declared later in this file).
     var loopMode by remember { mutableStateOf(settings.getInt("loop_mode", 0)) }
     var shuffleOn by remember { mutableStateOf(settings.getBoolean("shuffle_on", false)) }
     var abA by remember { mutableStateOf<Long?>(null) }
@@ -462,18 +457,22 @@ internal fun VlcPlayerScreen(
                 runCatching { engine?.player?.setVolume(clampVlcVolume(volumePct)) }
             }
         }
-        videoMeta = withContext(Dispatchers.IO) { probeVideoMeta(context, item) }
+        // 2.1.6 (B2): no file probe at open — the video track
+        // (resolution, frame rate, codecs) comes from the player
+        // after Playing, in the tracks effect below.
     }
 
-    // Attach the engine to the surface only once the surface exists.
+    // Attach the engine to the video layout once the layout exists.
     // (1.3.0 attached as soon as the SurfaceView existed, before its
-    // surface was created — a classic libvlc native crash.)
-    DisposableEffect(engine, surfaceViewRef, surfaceReady) {
-        val sv = surfaceViewRef
-        if (engine == null || sv == null || !surfaceReady) {
+    // surface was created — a classic libvlc native crash. The
+    // 2.1.6 VideoHelper path is the official one: attachViews
+    // handles surface creation timing internally.)
+    DisposableEffect(engine, videoLayoutRef, surfaceReady) {
+        val layout = videoLayoutRef
+        if (engine == null || layout == null || !surfaceReady) {
             onDispose { }
         } else {
-            runCatching { engine.attach(sv) }
+            runCatching { engine.attach(layout) }
             // 2.1.0 (crash breadcrumb): the video surface stage of
             // the open — a death between play-called and here is a
             // surface death, not a demuxer death.
@@ -493,6 +492,37 @@ internal fun VlcPlayerScreen(
                 p.getChapters(0)?.toList() ?: emptyList()
             } else emptyList()
         }
+        // 2.1.6 (B2): resolution, frame rate and codec names come
+        // from the player's video track — after Playing, the
+        // official way. No file probe at open anymore.
+        runCatching {
+            val vt = p.getCurrentVideoTrack()
+            if (vt != null) {
+                if (vt.width > 0 && vt.height > 0) vlcResolution = "${vt.width}×${vt.height}"
+                if (vt.frameRateDen > 0) {
+                    videoFps = vt.frameRateNum.toFloat() / vt.frameRateDen.toFloat()
+                }
+            }
+            val media = p.media
+            if (media != null) {
+                try {
+                    var vCodec = ""
+                    var aCodec = ""
+                    for (i in 0 until media.trackCount) {
+                        val t = media.getTrack(i) ?: continue
+                        when (t.type) {
+                            IMedia.Track.Type.Video -> if (vCodec.isEmpty()) vCodec = t.codec ?: ""
+                            IMedia.Track.Type.Audio -> if (aCodec.isEmpty()) aCodec = t.codec ?: ""
+                        }
+                    }
+                    if (vCodec.isNotEmpty() || aCodec.isNotEmpty()) {
+                        videoMeta = VideoMeta(vlcResolution, vCodec, aCodec)
+                    }
+                } finally {
+                    runCatching { media.release() }
+                }
+            }
+        }
         // Apply the audio/subtitle choice made on the Details page,
         // once per file. Ordinals count within their own kind.
         if (!trackChoiceApplied) {
@@ -502,7 +532,10 @@ internal fun VlcPlayerScreen(
                     if (ordinal in list.indices) p.setAudioTrack(list[ordinal].id)
                 }
                 when (val sub = chosenSubtitleTrack(context, item.path)) {
-                    null -> { }
+                    // 2.1.6 (B7): no saved choice and subtitles
+                    // off — disable them now that tracks exist,
+                    // instead of the old pre-play setSpuTrack(-1).
+                    null -> if (!subsOn) p.setSpuTrack(-1)
                     -1 -> p.setSpuTrack(-1)
                     else -> {
                         val list = spuTracks
@@ -542,14 +575,15 @@ internal fun VlcPlayerScreen(
             onEngineFailed()
             return@LaunchedEffect
         }
-        val p = e.player
+        // 2.1.6 (B4): the setup calls (rate / volume / delays /
+        // equalizer / subtitle track) moved into VlcEngine.play(),
+        // applied after the media is set — never on a fresh player
+        // with no media. This effect only resolves the resume
+        // target and arms auto-play. The step below proves the
+        // engine was constructed: if the next crash trail stops
+        // here, the death is inside LibVLC() itself.
+        CrashLog.step(context, "vlc: engine created")
         runCatching {
-            p.setRate(speed)
-            p.setVolume(clampVlcVolume(volumePct))
-            p.setAudioDelay(vlcDelayUs(audioDelayMs))
-            p.setSpuDelay(vlcDelayUs(spuDelayMs))
-            if (!subsOn) p.setSpuTrack(-1)
-            if (eqPreset >= 0) p.setEqualizer(MediaPlayer.Equalizer.createFromPreset(eqPreset))
             if (fromStart) {
                 clearResumePosition(context, item.path)
             } else {
@@ -566,7 +600,6 @@ internal fun VlcPlayerScreen(
                     pendingSeekTries = 0
                 }
             }
-            CrashLog.step(context, "vlc: engine created, setup done")
             // M4: arm auto-play only for a new item (or a new
             // from-start intent) or when it was playing. A
             // reconnect for the same paused item stays paused.
@@ -592,12 +625,44 @@ internal fun VlcPlayerScreen(
     LaunchedEffect(engine, surfaceReady, pendingPlay) {
         val e = engine
         if (e != null && surfaceReady && pendingPlay) {
-            runCatching { e.play(item.path, deinterlaceOn, deinterlaceMode, rotation, startAtMs = resumeStartMs) }
+            // 2.1.6 (B4): the saved setup rides into play() and
+            // is applied after the media is set.
+            runCatching {
+                e.play(
+                    item.path, deinterlaceOn, deinterlaceMode, rotation,
+                    startAtMs = resumeStartMs, rate = speed,
+                    volumePct = volumePct, audioDelayMs = audioDelayMs,
+                    spuDelayMs = spuDelayMs, eqPreset = eqPreset
+                )
+            }
             // Consume the start time — a later re-play (deinterlace /
             // rotation) must not jump back to the resume point.
             resumeStartMs = 0L
             CrashLog.step(context, "vlc: play called for ${item.name}")
             pendingPlay = false
+        }
+    }
+
+    // 2.1.6 (B11): auto frame-rate matching, the official way —
+    // the rate comes from the video track AFTER Playing (see the
+    // tracks effect), never from a pre-play probe, and the match
+    // uses surface.setFrameRate on API 30+ (see matchFrameRate).
+    // Restored on exit by the DisposableEffect above.
+    LaunchedEffect(videoFps) {
+        // Rate unknown (yet, or a new file whose track hasn't
+        // arrived): drop any previous file's match rather than
+        // leaving its display mode in force.
+        if (afrOn) {
+            if (videoFps > 0f) {
+                matchFrameRate(
+                    activity, findVideoSurface(videoLayoutRef),
+                    videoFps, item.durationMs
+                ) {
+                    // A display-mode switch can pause playback;
+                    // official resumes 2s after the switch.
+                    if (isPlaying) runCatching { engineRef?.player?.play() }
+                }
+            } else clearFrameRateMatch(activity)
         }
     }
 
@@ -609,34 +674,10 @@ internal fun VlcPlayerScreen(
         }
     }
 
-    // Patch 1.3.1: resolution for the Video information panel. VLC has
-    // no getVideoSize API, so read the file's metadata once per item,
-    // on IO (a network probe could hang). Local files and content
-    // URIs only — streams stay "—".
-    // 2.1.0 (audit N27): the same probe round also reads the frame
-    // rate for the frame-rate match (same local/content restriction;
-    // streams report 0 and the match does not engage).
-    LaunchedEffect(item) {
-        videoFps = withContext(Dispatchers.IO) { probeFrameRate(context, item) }
-        vlcResolution = withContext(Dispatchers.IO) {
-            runCatching {
-                val uri = when {
-                    item.path.startsWith("content://") || item.path.startsWith("file://") -> Uri.parse(item.path)
-                    item.path.startsWith("/") -> Uri.fromFile(File(item.path))
-                    else -> null
-                } ?: return@runCatching ""
-                val retriever = MediaMetadataRetriever()
-                try {
-                    retriever.setDataSource(context, uri)
-                    val w = retriever.extractMetadata(MediaMetadataRetriever.METADATA_KEY_VIDEO_WIDTH)?.toIntOrNull() ?: 0
-                    val h = retriever.extractMetadata(MediaMetadataRetriever.METADATA_KEY_VIDEO_HEIGHT)?.toIntOrNull() ?: 0
-                    if (w > 0 && h > 0) "${w}×${h}" else ""
-                } finally {
-                    runCatching { retriever.release() }
-                }
-            }.getOrDefault("")
-        }
-    }
+    // 2.1.6 (B2): the probe round that lived here is gone —
+    // resolution and frame rate come from the player's video
+    // track after Playing (tracks effect above). No file is
+    // read at open anymore.
 
     LaunchedEffect(status) {
         if (status.isNotBlank()) { delay(4000); status = "" }
@@ -881,7 +922,17 @@ internal fun VlcPlayerScreen(
         pendingSeekMs = pos
         pendingSeekTries = 0
         trackChoiceApplied = false
-        runCatching { engine?.play(item.path, deinterlaceOn, deinterlaceMode, rotation) }
+        // 2.1.6 (B4): the setup rides into play() explicitly —
+        // the new params default to 1.0/100/0, which would reset
+        // the user's speed and volume on every re-play.
+        runCatching {
+            engine?.play(
+                item.path, deinterlaceOn, deinterlaceMode, rotation,
+                rate = speed, volumePct = volumePct,
+                audioDelayMs = audioDelayMs, spuDelayMs = spuDelayMs,
+                eqPreset = eqPreset
+            )
+        }
     }
     fun recreateEngine() {
         // Brightness / contrast / saturation changed: they live in the
@@ -946,22 +997,14 @@ internal fun VlcPlayerScreen(
     ) {
         AndroidView(
             factory = { ctx ->
-                FrameLayout(ctx).apply {
-                    val sv = SurfaceView(ctx)
-                    // Patch 1.3.1: the surface is ready only when the
-                    // holder says so — attaching VLC before that was
-                    // the 1.3.0 crash.
-                    sv.holder.addCallback(object : SurfaceHolder.Callback {
-                        override fun surfaceCreated(holder: SurfaceHolder) {
-                            surfaceViewRef = sv
-                            surfaceReady = true
-                        }
-                        override fun surfaceChanged(holder: SurfaceHolder, format: Int, width: Int, height: Int) {}
-                        override fun surfaceDestroyed(holder: SurfaceHolder) {
-                            surfaceReady = false
-                        }
-                    })
-                    addView(sv, FrameLayout.LayoutParams(FrameLayout.LayoutParams.MATCH_PARENT, FrameLayout.LayoutParams.MATCH_PARENT))
+                // 2.1.6 (B5): the binding's VLCVideoLayout — video
+                // + subtitle SurfaceViews managed by VideoHelper.
+                // The layout existing is enough to attach: the
+                // helper handles surface creation timing, the way
+                // the official app relies on it.
+                VLCVideoLayout(ctx).also { layout ->
+                    videoLayoutRef = layout
+                    surfaceReady = true
                 }
             },
             modifier = Modifier.fillMaxSize()
@@ -1538,4 +1581,24 @@ internal fun VlcPlayerScreen(
             Text("Switching to the Media3 player…", color = Color.White, fontSize = 20.sp)
         }
     }
+}
+
+// 2.1.6 (B11): the video SurfaceView inside a VLCVideoLayout,
+// for surface.setFrameRate. Depth-first, the video surface is
+// inflated before the subtitle one, so the first SurfaceView
+// found is the video surface. Returns null when the layout is
+// gone; a not-yet-created surface is a harmless no-op for
+// setFrameRate.
+private fun findVideoSurface(layout: VLCVideoLayout?): Surface? {
+    if (layout == null) return null
+    fun walk(v: View): SurfaceView? {
+        if (v is SurfaceView) return v
+        if (v is ViewGroup) {
+            for (i in 0 until v.childCount) {
+                walk(v.getChildAt(i))?.let { return it }
+            }
+        }
+        return null
+    }
+    return walk(layout)?.holder?.surface
 }
