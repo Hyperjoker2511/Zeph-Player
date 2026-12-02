@@ -475,7 +475,9 @@ internal fun applyFrameRateMatch(activity: android.app.Activity?, frameRate: Flo
  * can pause playback (HDMI). */
 internal fun matchFrameRate(
     activity: android.app.Activity?,
-    surface: Surface?,
+    // Fully qualified: the app's theme defines its own top-level
+    // `Surface` Color (UiTheme.kt), which shadows the import.
+    surface: android.view.Surface?,
     frameRate: Float,
     durationMs: Long,
     onResume: () -> Unit
@@ -496,8 +498,8 @@ internal fun matchFrameRate(
         Build.VERSION.SDK_INT >= Build.VERSION_CODES.S -> {
             if (durationMs < 300_000L) {
                 surface.setFrameRate(
-                    frameRate, Surface.FRAME_RATE_COMPATIBILITY_FIXED_SOURCE,
-                    Surface.CHANGE_FRAME_RATE_ONLY_IF_SEAMLESS
+                    frameRate, android.view.Surface.FRAME_RATE_COMPATIBILITY_FIXED_SOURCE,
+                    android.view.Surface.CHANGE_FRAME_RATE_ONLY_IF_SEAMLESS
                 )
             } else {
                 var seamless = false
@@ -512,23 +514,23 @@ internal fun matchFrameRate(
                 }
                 if (seamless) {
                     surface.setFrameRate(
-                        frameRate, Surface.FRAME_RATE_COMPATIBILITY_FIXED_SOURCE,
-                        Surface.CHANGE_FRAME_RATE_ALWAYS
+                        frameRate, android.view.Surface.FRAME_RATE_COMPATIBILITY_FIXED_SOURCE,
+                        android.view.Surface.CHANGE_FRAME_RATE_ALWAYS
                     )
                     displayManager.registerDisplayListener(listener, null)
                 } else if (displayManager.matchContentFrameRateUserPreference ==
                     DisplayManager.MATCH_CONTENT_FRAMERATE_ALWAYS
                 ) {
                     surface.setFrameRate(
-                        frameRate, Surface.FRAME_RATE_COMPATIBILITY_FIXED_SOURCE,
-                        Surface.CHANGE_FRAME_RATE_ALWAYS
+                        frameRate, android.view.Surface.FRAME_RATE_COMPATIBILITY_FIXED_SOURCE,
+                        android.view.Surface.CHANGE_FRAME_RATE_ALWAYS
                     )
                     displayManager.registerDisplayListener(listener, null)
                 }
             }
         }
         Build.VERSION.SDK_INT == Build.VERSION_CODES.R -> {
-            surface.setFrameRate(frameRate, Surface.FRAME_RATE_COMPATIBILITY_FIXED_SOURCE)
+            surface.setFrameRate(frameRate, android.view.Surface.FRAME_RATE_COMPATIBILITY_FIXED_SOURCE)
             displayManager.registerDisplayListener(listener, null)
         }
         Build.VERSION.SDK_INT >= Build.VERSION_CODES.M -> {
