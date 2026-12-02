@@ -425,6 +425,24 @@ internal fun VlcPlayerScreen(
         // is in attach() or a later effect. Steps commit
         // synchronously, so a recorded step survives the death.
         CrashLog.step(context, "vlc: libs loading")
+        // 2.1.8 (pre-load test): load each VLC native library
+        // ourselves first, in try/catch, and record each result.
+        // LibVLC.loadLibraries() calls System.exit(1) if vlc/vlcjni
+        // fails to load, which kills the process with no report and
+        // no error text — the same signature as this crash. If a
+        // load fails here, the step above records WHICH library and
+        // WHY, and the screen shows it. If all three load, the
+        // binding's own load is a no-op (already-loaded libs load
+        // cleanly), so this changes nothing when the libs are fine.
+        // A failure here does NOT stop the construction below — the
+        // binding will still attempt it, so the test stays honest.
+        for (lib in listOf("c++_shared", "vlc", "vlcjni")) {
+            runCatching { System.loadLibrary(lib) }
+                .onSuccess { CrashLog.step(context, "vlc: loaded $lib") }
+                .onFailure { e ->
+                    CrashLog.step(context, "vlc: load failed $lib: ${(e.message ?: e.toString()).take(200)}")
+                }
+        }
         val built = runCatching {
             // 2.1.0 (review C2, finished): hwDecMode goes INTO the
             // engine — the LibVLC options are built from it and the
