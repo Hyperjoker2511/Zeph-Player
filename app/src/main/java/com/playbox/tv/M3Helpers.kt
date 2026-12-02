@@ -2,10 +2,15 @@ package com.playbox.tv
 
 import android.content.ContentUris
 import android.content.Context
+import android.hardware.display.DisplayManager
 import android.media.MediaExtractor
 import android.media.MediaFormat
 import android.net.Uri
+import android.os.Build
+import android.os.Handler
+import android.os.Looper
 import android.provider.MediaStore
+import android.view.Surface
 import kotlin.math.roundToInt
 
 // ---------- ZEPH shared helpers (M3 redesign, Phase 8) ----------
@@ -64,7 +69,10 @@ internal fun isReduceMotion(context: Context): Boolean =
  * preferred display mode from the video's frame rate via
  * applyFrameRateMatch below. */
 internal fun isAfrOn(context: Context): Boolean =
-    context.getSharedPreferences(SETTINGS_PREFS, Context.MODE_PRIVATE).getBoolean("afr", true)
+    // 2.1.6 (B11): default OFF, like the official VLC app
+    // (its frame-rate pref defaults false) — the old default
+    // ON switched the display mode mid-startup.
+    context.getSharedPreferences(SETTINGS_PREFS, Context.MODE_PRIVATE).getBoolean("afr", false)
 
 internal fun saveAfrOn(context: Context, on: Boolean) =
     context.getSharedPreferences(SETTINGS_PREFS, Context.MODE_PRIVATE).edit().putBoolean("afr", on).apply()
@@ -83,7 +91,9 @@ internal fun savePassthroughOn(context: Context, on: Boolean) =
  * which adds "--audio-replay-gain-mode=track" when this is on.
  * VLC only — Media3 has no replay-gain facility to wire. */
 internal fun isReplayGainOn(context: Context): Boolean =
-    context.getSharedPreferences(SETTINGS_PREFS, Context.MODE_PRIVATE).getBoolean("replay_gain", true)
+    // 2.1.6 (B1): default OFF, like the official VLC app
+    // (KEY_AUDIO_REPLAY_GAIN_ENABLE defaults false).
+    context.getSharedPreferences(SETTINGS_PREFS, Context.MODE_PRIVATE).getBoolean("replay_gain", false)
 
 internal fun saveReplayGainOn(context: Context, on: Boolean) =
     context.getSharedPreferences(SETTINGS_PREFS, Context.MODE_PRIVATE).edit().putBoolean("replay_gain", on).apply()
@@ -452,6 +462,86 @@ internal fun applyFrameRateMatch(activity: android.app.Activity?, frameRate: Flo
     if (attrs.preferredDisplayModeId != id) {
         attrs.preferredDisplayModeId = id
         window.attributes = attrs
+    }
+}
+
+/** 2.1.6 (B11): auto frame-rate matching, the official VLC way
+ * (FrameRateManager). API 31+: surface.setFrameRate — seamless
+ * only for short videos, otherwise only when the switch will be
+ * seamless (or the user opted in at OS level); API 30:
+ * setFrameRate(FIXED_SOURCE); API 23–29: preferredDisplayModeId,
+ * only for videos over 5 minutes. A display listener resumes
+ * playback 2s after a switch, like official's — a mode switch
+ * can pause playback (HDMI). */
+internal fun matchFrameRate(
+    activity: android.app.Activity?,
+    surface: Surface?,
+    frameRate: Float,
+    durationMs: Long,
+    onResume: () -> Unit
+) {
+    val window = activity?.window ?: return
+    if (surface == null || frameRate <= 0f) return
+    val displayManager =
+        activity.getSystemService(Context.DISPLAY_SERVICE) as? DisplayManager ?: return
+    val listener = object : DisplayManager.DisplayListener {
+        override fun onDisplayAdded(displayId: Int) = Unit
+        override fun onDisplayRemoved(displayId: Int) = Unit
+        override fun onDisplayChanged(displayId: Int) {
+            Handler(Looper.getMainLooper()).postDelayed({ onResume() }, 2000)
+            displayManager.unregisterDisplayListener(this)
+        }
+    }
+    when {
+        Build.VERSION.SDK_INT >= Build.VERSION_CODES.S -> {
+            if (durationMs < 300_000L) {
+                surface.setFrameRate(
+                    frameRate, Surface.FRAME_RATE_COMPATIBILITY_FIXED_SOURCE,
+                    Surface.CHANGE_FRAME_RATE_ONLY_IF_SEAMLESS
+                )
+            } else {
+                var seamless = false
+                val rates = activity.display?.mode?.alternativeRefreshRates
+                if (rates != null) {
+                    for (rate in rates) {
+                        if (rate % frameRate == 0f || frameRate % rate == 0f) {
+                            seamless = true
+                            break
+                        }
+                    }
+                }
+                if (seamless) {
+                    surface.setFrameRate(
+                        frameRate, Surface.FRAME_RATE_COMPATIBILITY_FIXED_SOURCE,
+                        Surface.CHANGE_FRAME_RATE_ALWAYS
+                    )
+                    displayManager.registerDisplayListener(listener, null)
+                } else if (displayManager.matchContentFrameRateUserPreference ==
+                    DisplayManager.MATCH_CONTENT_FRAMERATE_ALWAYS
+                ) {
+                    surface.setFrameRate(
+                        frameRate, Surface.FRAME_RATE_COMPATIBILITY_FIXED_SOURCE,
+                        Surface.CHANGE_FRAME_RATE_ALWAYS
+                    )
+                    displayManager.registerDisplayListener(listener, null)
+                }
+            }
+        }
+        Build.VERSION.SDK_INT == Build.VERSION_CODES.R -> {
+            surface.setFrameRate(frameRate, Surface.FRAME_RATE_COMPATIBILITY_FIXED_SOURCE)
+            displayManager.registerDisplayListener(listener, null)
+        }
+        Build.VERSION.SDK_INT >= Build.VERSION_CODES.M -> {
+            // Videos over 5 minutes only; reuse the existing
+            // preferred-mode picker (same resolution, best rate).
+            if (durationMs > 300_000L) {
+                val before = window.attributes.preferredDisplayModeId
+                applyFrameRateMatch(activity, frameRate)
+                if (window.attributes.preferredDisplayModeId != before) {
+                    displayManager.registerDisplayListener(listener, null)
+                }
+            }
+        }
     }
 }
 
