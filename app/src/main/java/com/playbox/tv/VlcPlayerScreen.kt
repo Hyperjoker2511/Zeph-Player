@@ -426,12 +426,22 @@ internal fun VlcPlayerScreen(
     // pre-load loop (System.loadLibrary per lib) is gone: the
     // preload already loaded the libraries, and re-loading them
     // on the main thread was itself a crash.
-    var engine by remember(item) { mutableStateOf<VlcEngine?>(null) }
+    // 2.1.11: the engine state lives in a State holder; `engine`
+    // is a local val snapshot of it for this composition. A
+    // delegated `var engine by remember` cannot be smart-cast
+    // (Kotlin: smart cast is impossible on a delegated property),
+    // and this file smart-casts `engine` in a dozen places after
+    // null checks. The snapshot is refreshed on every recomposition
+    // (a state change triggers one), so it always holds the
+    // current engine. The async effect below writes to
+    // engineState.value, never to `engine` itself.
+    val engineState = remember(item) { mutableStateOf<VlcEngine?>(null) }
+    val engine = engineState.value
     var engineLoading by remember(item) { mutableStateOf(true) }
     LaunchedEffect(item.path, restartNonce, hwDecMode) {
         // A fresh attempt for this file/mode: drop the old engine
         // (its release runs in the DisposableEffect below) and load.
-        engine = null
+        engineState.value = null
         engineLoading = true
         // 2.0.9 (review C1): name the suspect — the file and the
         // decoding mode go into the guard marker with the attempt.
@@ -466,7 +476,7 @@ internal fun VlcPlayerScreen(
         if (built != null) {
             CrashLog.step(context, "vlc: engine built")
         }
-        engine = built
+        engineState.value = built
         engineLoading = false
     }
     LaunchedEffect(engine) { engineRef = engine }
