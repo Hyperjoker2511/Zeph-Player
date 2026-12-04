@@ -32,11 +32,11 @@ import androidx.compose.material.icons.filled.Sort
 import androidx.compose.material.icons.filled.VideoLibrary
 import androidx.compose.material.icons.outlined.Search
 import androidx.compose.material3.Icon
-import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.SegmentedButton
 import androidx.compose.material3.SegmentedButtonDefaults
 import androidx.compose.material3.SingleChoiceSegmentedButtonRow
+import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
@@ -44,6 +44,7 @@ import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -59,9 +60,8 @@ import kotlinx.coroutines.delay
 // ---------- ZEPH Video screen (Patch 3 — the design's Videos.tsx) ----------
 // Header + grid/list segmented, filter chips (All / In progress /
 // Unwatched) + sort chips (Newest / A–Z / Longest), a 4-col grid of
-// VideoCards or list rows. Cards and rows open Details (Zeph's flow
-// — Details carries the engine door; the design opens the player
-// directly, but Zeph's Details-first flow is the kept behaviour).
+// VideoCards or list rows. Cards and rows play the video directly,
+// resuming from the saved position.
 // No "4K HDR" chip: there is no per-file HDR flag until playback,
 // so a filter on it would be a dead button (same reason Home has
 // no HDR badge).
@@ -71,16 +71,14 @@ internal fun M3VideoScreen(
     videos: List<VideoItem>,
     loading: Boolean,
     onOpen: (VideoItem, List<VideoItem>) -> Unit,
-    // 2.0.4 (search-icon fix): the rail's Search button is cut off
-    // when the Library is selected, so the Library gets its own
-    // Search button in the header — search is reachable from here
-    // even when the rail icon is clipped.
-    onSearch: () -> Unit = {}
 ) {
     val context = LocalContext.current
     val resume = remember { resumePositions(context) }
     val sortPrefs = remember { context.getSharedPreferences("playbox_sort", Context.MODE_PRIVATE) }
     var filter by remember { mutableStateOf("all") }
+    // 2.1.9: the Search tab is gone — search is a field in this
+    // Library header, filtering the list in place.
+    var query by rememberSaveable { mutableStateOf("") }
     var sort by remember { mutableStateOf("recent") }
     var view by remember {
         mutableStateOf(
@@ -90,8 +88,12 @@ internal fun M3VideoScreen(
             }
         )
     }
-    val shown = remember(videos, filter, sort, resume) {
+    val shown = remember(videos, filter, sort, resume, query) {
         val filtered = videos.filter { item ->
+            val matchesQuery = query.isBlank() ||
+                item.displayTitle.contains(query, ignoreCase = true) ||
+                item.name.contains(query, ignoreCase = true)
+            if (!matchesQuery) return@filter false
             val p = resumeFractionOf(item, resume)
             when (filter) {
                 "progress" -> p > 0.01f && p < 0.99f
@@ -106,7 +108,7 @@ internal fun M3VideoScreen(
         }
     }
     // M15 (2.0.1): autofocus on entry — opening this tab from
-    // Home "See all", Details "See all" or the player landed
+    // Home "See all" or the player landed
     // with nothing focused. The first filter chip is the entry
     // point; the user navigates down into the grid from there.
     val firstFocus = remember { FocusRequester() }
@@ -118,15 +120,6 @@ internal fun M3VideoScreen(
             title = "Video",
             subtitle = "${shown.size} videos · ${videos.size} in library",
             actions = {
-                // 2.0.4 (search-icon fix): a Search button in the
-                // Library header, so search is reachable from here.
-                IconButton(onClick = onSearch) {
-                    Icon(
-                        Icons.Outlined.Search, contentDescription = "Search",
-                        tint = MaterialTheme.colorScheme.onSurfaceVariant,
-                        modifier = Modifier.size(24.dp)
-                    )
-                }
                 SingleChoiceSegmentedButtonRow {
                     listOf(
                         Triple("grid", Icons.Filled.GridView, "Grid"),
@@ -152,6 +145,17 @@ internal fun M3VideoScreen(
                 }
             }
         )
+        // 2.1.9: search field — the Search tab is gone; typing here
+        // filters this list in place (title or file name).
+        OutlinedTextField(
+            value = query,
+            onValueChange = { query = it },
+            placeholder = { Text("Search videos") },
+            leadingIcon = { Icon(Icons.Outlined.Search, contentDescription = null) },
+            singleLine = true,
+            modifier = Modifier.fillMaxWidth()
+        )
+        Spacer(modifier = Modifier.height(12.dp))
         // Filter chips + divider + sort icon + sort chips. A LazyRow
         // so the row scrolls sideways on a narrow phone instead of
         // wrapping or clipping. (The header's own 16dp bottom margin
