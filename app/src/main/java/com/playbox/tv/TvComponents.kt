@@ -1,6 +1,7 @@
 package com.playbox.tv
 
 import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.animation.core.tween
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
@@ -51,7 +52,7 @@ import androidx.compose.ui.unit.sp
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 
-internal enum class Tab { Home, Video, Audio, Browse, Playlists, Settings, Search }
+internal enum class Tab { Home, Video, Audio, Browse, Playlists, Settings }
 
 /** Tile subtitle: duration plus a "May not play" badge for formats
  * Media3 cannot play yet (Batch 1.4 polish). Null when there is nothing
@@ -67,7 +68,7 @@ internal fun tileSub(item: VideoItem): String? {
 // ---------- LUMEN (2026-11-23): glass + focus ----------
 
 /** The one focus treatment for the whole app (Lumen): a focused item
- * scales 1.04 on a spring, gains a 3px violet ring and a soft violet
+ * scales 1.10 on a 150ms ease-out tween, gains a 3px violet ring and a soft violet
  * glow, and every glass surface carries a bright rim of light along
  * its top edge — the detail that makes glass read as glass without
  * any live blur. Transform + opacity only, so it stays smooth on the
@@ -89,8 +90,8 @@ internal fun GlassSurface(
     // D-pad travel makes the growth chase the focus from card to
     // card instead of cutting.
     val scale by animateFloatAsState(
-        targetValue = if (focused && !reduceMotion) 1.04f else 1f,
-        animationSpec = Motion.bouncy(),
+        targetValue = if (focused && !reduceMotion) 1.10f else 1f,
+        animationSpec = tween(durationMillis = 150, easing = Motion.Emphasized),
         label = "focusScale"
     )
     Box(
@@ -123,7 +124,7 @@ internal fun GlassSurface(
  * Primary = the "go" button (Play, Resume) — 1.4.0: violet fill with
  * white text, the app's one accent; it reads as primary by its fill
  * and its glow, not by a second colour.
- * Focus scales 1.08 on the Bouncy spring with a violet ring. */
+ * Focus scales 1.10 on a 150ms ease-out tween with a violet ring. */
 @Composable
 internal fun GlassButton(
     text: String,
@@ -137,8 +138,8 @@ internal fun GlassButton(
     val buttonContext = LocalContext.current
     val reduceMotion = remember(buttonContext) { isReduceMotion(buttonContext) }
     val scale by animateFloatAsState(
-        targetValue = if (focused && !reduceMotion) 1.04f else 1f,
-        animationSpec = Motion.bouncy(),
+        targetValue = if (focused && !reduceMotion) 1.10f else 1f,
+        animationSpec = tween(durationMillis = 150, easing = Motion.Emphasized),
         label = "focusScale"
     )
     Box(
