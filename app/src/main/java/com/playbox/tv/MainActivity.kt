@@ -599,12 +599,25 @@ private fun PlayBoxApp() {
                 )
                     }
                     AppScreen.CrashGate -> {
+                // 2.1.11: the persistent VLC init record. Which
+                // run to show depends on what died: a preload
+                // death leaves the CURRENT record as the crashed
+                // run (no new preload started, so nothing
+                // overwrote it); a playback crash is the PREVIOUS
+                // run, because onCreate already started a new
+                // preload (begin() copied it to previous_ first).
+                // Read once, so a later recomposition cannot pick
+                // up a newer record.
+                val vlcInit = remember {
+                    VlcInitDiagnostics.snapshot(context, previous = !stalePreloadDeath)
+                }
                 CrashNoteScreen(
                     note = crashNote,
                     lastStep = CrashLog.lastStep(context),
                     vlcDeath = vlcDeath,
                     preloadDeath = stalePreloadDeath,
                     trail = crashTrail,
+                    vlcInit = vlcInit,
                     onContinue = {
                         CrashLog.clear(context)
                         // 2.1.10: clear the preload marker so the
@@ -628,9 +641,24 @@ private fun PlayBoxApp() {
                         val deadPath = lastVlcAttemptPath(context)
                         val deadMode = vlcDeath?.second
                         if (deadPath != null) {
+                            // 2.1.11 (routing fix): the ladder's
+                            // comment says "keeps it on VLC", but
+                            // the Full/Decode rungs only stepped
+                            // the MODE — the saved ENGINE stayed
+                            // Media3, so the file actually opened
+                            // on Media3 while the gate promised
+                            // VLC. Pin the ENGINE to VLC on the
+                            // Full and Decode rungs; only a death
+                            // in Off (software) routes to Media3.
                             when (deadMode) {
-                                "full" -> chooseHwDec(context, deadPath, "decode")
-                                "decode" -> chooseHwDec(context, deadPath, "off")
+                                "full" -> {
+                                    chooseHwDec(context, deadPath, "decode")
+                                    chooseEngine(context, deadPath, PlayerEngine.VLC)
+                                }
+                                "decode" -> {
+                                    chooseHwDec(context, deadPath, "off")
+                                    chooseEngine(context, deadPath, PlayerEngine.VLC)
+                                }
                                 else -> chooseEngine(context, deadPath, PlayerEngine.MEDIA3)
                             }
                         }
