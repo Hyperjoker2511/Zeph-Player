@@ -74,6 +74,7 @@ import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
+import org.videolan.libvlc.LibVLC
 import org.videolan.libvlc.MediaPlayer
 
 // ---------- Patch 7 (LibVLC player screen) ----------
@@ -413,55 +414,60 @@ internal fun VlcPlayerScreen(
     // value) rebuilds in the new mode. Keyed on the item so a new
     // file re-reads its own pin.
     var hwDecMode by remember(item) { mutableStateOf(chosenHwDec(context, item.path) ?: hwDecPref(context)) }
-    val engine = remember(restartNonce, hwDecMode) {
+    // 2.1.11: the engine is NO LONGER built synchronously in a
+    // remember on the main thread — that is where the native load
+    // died (2.1.7/2.1.8/2.1.9/2.1.10: "vlc: libs loading" present,
+    // "vlc: engine built" absent). LibVLC is built at app start on
+    // the preload thread (LibVlcCache.warm) or acquired here on IO
+    // for a non-default configuration, and this screen only builds
+    // the thin VlcEngine wrapper (MediaPlayer) once the LibVLC is
+    // ready. While it loads, the screen shows "Preparing VLC"
+    // instead of falling back to Media3. The old main-thread
+    // pre-load loop (System.loadLibrary per lib) is gone: the
+    // preload already loaded the libraries, and re-loading them
+    // on the main thread was itself a crash.
+    var engine by remember(item) { mutableStateOf<VlcEngine?>(null) }
+    var engineLoading by remember(item) { mutableStateOf(true) }
+    LaunchedEffect(item.path, restartNonce, hwDecMode) {
+        // A fresh attempt for this file/mode: drop the old engine
+        // (its release runs in the DisposableEffect below) and load.
+        engine = null
+        engineLoading = true
         // 2.0.9 (review C1): name the suspect — the file and the
         // decoding mode go into the guard marker with the attempt.
         markVlcAttempt(context, item.path, hwDecMode)
-        // 2.1.7 (breadcrumb): split the construction window. If the
-        // next crash shows "libs loading" but not "engine built", the
-        // death is inside VlcEngine(...) — LibVLC()/MediaPlayer()
-        // native construction or loadLibraries' System.exit(1). If
-        // "engine built" shows, construction survived and the death
-        // is in attach() or a later effect. Steps commit
-        // synchronously, so a recorded step survives the death.
-        CrashLog.step(context, "vlc: libs loading")
-        // 2.1.8 (pre-load test): load each VLC native library
-        // ourselves first, in try/catch, and record each result.
-        // LibVLC.loadLibraries() calls System.exit(1) if vlc/vlcjni
-        // fails to load, which kills the process with no report and
-        // no error text — the same signature as this crash. If a
-        // load fails here, the step above records WHICH library and
-        // WHY, and the screen shows it. If all three load, the
-        // binding's own load is a no-op (already-loaded libs load
-        // cleanly), so this changes nothing when the libs are fine.
-        // A failure here does NOT stop the construction below — the
-        // binding will still attempt it, so the test stays honest.
-        for (lib in listOf("c++_shared", "vlc", "vlcjni")) {
-            runCatching { System.loadLibrary(lib) }
-                .onSuccess { CrashLog.step(context, "vlc: loaded $lib") }
-                .onFailure { e ->
-                    CrashLog.step(context, "vlc: load failed $lib: ${(e.message ?: e.toString()).take(200)}")
-                }
+        // 2.1.11: if the preload was disabled by crash protection,
+        // do not construct VLC at all — the setup effect below
+        // falls back to Media3 instead of crashing again.
+        if (isPreloadDisabled(context)) {
+            engineLoading = false
+            return@LaunchedEffect
         }
+        val options = libVlcOptions(context, hwDecMode) + adjustOptions(brightness, contrast, saturation)
+        // 2.1.0 (review C2, finished): hwDecMode goes INTO the
+        // engine — the LibVLC options are built from it and the
+        // engine stores it for play()'s ":codec=" choice.
+        val libVlc: LibVLC? = runCatching {
+            withContext(Dispatchers.IO) { LibVlcCache.acquire(context, options) }
+        }.getOrNull()
+        if (libVlc == null) {
+            engineLoading = false
+            return@LaunchedEffect
+        }
+        // MediaPlayer construction stays on the main thread for
+        // now (experimental isolation): if this dies, the
+        // diagnostics name "MediaPlayer construction started",
+        // not LibVLC.
         val built = runCatching {
-            // 2.1.0 (review C2, finished): hwDecMode goes INTO the
-            // engine — the LibVLC options are built from it and the
-            // engine stores it for play()'s ":codec=" choice. In
-            // 2.0.10 the mode only keyed this remember and the guard
-            // marker; the decoder itself still followed the global
-            // setting, so a pinned file opened on MediaCodec anyway.
-            VlcEngine(
-                context,
-                libVlcOptions(context, hwDecMode) + adjustOptions(brightness, contrast, saturation),
-                hwDecMode
-            ) { eventType ->
+            VlcEngine(context, libVlc, hwDecMode) { eventType ->
                 latestOnEvent.value(eventType)
             }
         }.getOrNull()
         if (built != null) {
             CrashLog.step(context, "vlc: engine built")
         }
-        built
+        engine = built
+        engineLoading = false
     }
     LaunchedEffect(engine) { engineRef = engine }
     DisposableEffect(engine) {
@@ -595,7 +601,11 @@ internal fun VlcPlayerScreen(
     // construction failure that was caught, not a native crash, so
     // clear the marker before falling back — the next open may retry
     // VLC instead of being forced to Media3 forever.
-    LaunchedEffect(engine, item) {
+    LaunchedEffect(engine, item, engineLoading) {
+        // 2.1.11: still loading the engine — do not fall back yet.
+        // The old code treated any null engine as a failure; a
+        // loading engine is merely not ready.
+        if (engineLoading) return@LaunchedEffect
         ended = false; positionMs = 0L; durationMs = 0L; status = ""; panel = null; pendingSeekMs = 0L
         vlcTracksStepDone = false
         val e = engine
@@ -1605,11 +1615,19 @@ internal fun VlcPlayerScreen(
         }
     }
     } else {
-        // The VLC engine could not start at all (LibVLC threw during
-        // creation) — a brief note while the fallback opens the same
-        // file on Media3.
+        // 2.1.11: the engine is not ready. While it is still
+        // loading, say so — the old text ("Switching to the
+        // Media3 player…") would have been a lie, because the
+        // fallback only starts once loading has finished and
+        // failed. Once loading is done and the engine is still
+        // null, the engine could not start (LibVLC threw during
+        // creation) — a brief note while the fallback opens the
+        // same file on Media3.
         Box(Modifier.fillMaxSize().background(Color.Black), contentAlignment = Alignment.Center) {
-            Text("Switching to the Media3 player…", color = Color.White, fontSize = 20.sp)
+            Text(
+                if (engineLoading) "Preparing VLC…" else "Switching to the Media3 player…",
+                color = Color.White, fontSize = 20.sp
+            )
         }
     }
 }
