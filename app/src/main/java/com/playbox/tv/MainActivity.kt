@@ -98,6 +98,9 @@ class MainActivity : ComponentActivity() {
         // else can throw — it is the only witness a native death
         // leaves behind (see CrashNote.kt).
         CrashLog.install(this)
+        // 2.1.10 (preload test): load the VLC libraries at app
+        // start — see preloadVlcLibraries in VlcEngine.kt.
+        preloadVlcLibraries(this)
         // 2.1.4: one-time repair of the pins the pre-2.1.3 crash
         // recovery left behind (engine Media3 + hwDec Off, with no
         // UI to remove them) — see migrateStaleHwDecPins. Runs
@@ -433,8 +436,15 @@ private fun PlayBoxApp() {
     // — the file and decoding mode from the last VLC attempt — so
     // the crash note can tell the owner exactly what died.
     val vlcDeath = remember { if (staleVlcDeath) lastVlcAttempt(context) else null }
+    // 2.1.10: a preload crash was detected at the start of
+    // this launch — the process died while the VLC libraries
+    // were loading at app start. Reads the crashed flag, not
+    // the attempt flag: the attempt flag is set again by this
+    // launch's own preload, so the gate would show on every
+    // launch if it read that one.
+    val stalePreloadDeath = remember { hasPreloadCrashed(context) }
     var crashGateDone by remember { mutableStateOf(false) }
-    val showCrashGate = !crashGateDone && (crashNote != null || staleVlcDeath)
+    val showCrashGate = !crashGateDone && (crashNote != null || staleVlcDeath || stalePreloadDeath)
 
     // Patch 4 (clean exit): Exit means fully exit — stop the DLNA
     // renderer and the playback service, then finish the activity.
@@ -593,9 +603,16 @@ private fun PlayBoxApp() {
                     note = crashNote,
                     lastStep = CrashLog.lastStep(context),
                     vlcDeath = vlcDeath,
+                    preloadDeath = stalePreloadDeath,
                     trail = crashTrail,
                     onContinue = {
                         CrashLog.clear(context)
+                        // 2.1.10: clear the preload marker so the
+                        // gate shows the preload death once and
+                        // never again. The preload stays disabled
+                        // (see preloadVlcLibraries), so clearing
+                        // the marker never re-arms a preload that
+                        // already killed the process once.
                         // 2.1.3: step-down ladder — a VLC death
                         // steps the file DOWN one rung and keeps it
                         // on VLC; only a death in Off (software)
@@ -618,6 +635,8 @@ private fun PlayBoxApp() {
                             }
                         }
                         clearVlcAttempt(context)
+                        clearPreloadAttempt(context)
+                        clearPreloadCrashed(context)
                         crashGateDone = true
                     }
                 )
