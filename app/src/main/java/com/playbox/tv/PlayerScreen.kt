@@ -1648,6 +1648,7 @@ internal fun PlayerScreen(item: VideoItem, queue: List<VideoItem>, fromStart: Bo
                     onPlayAsAudio = { playAsAudio = it; pokeControls() },
                     videoInfo = infoRows,
                     onClose = { panel = null },
+                    onFileDeleted = onExit,
                     focusRequester = panelFocus
                 )
             }
