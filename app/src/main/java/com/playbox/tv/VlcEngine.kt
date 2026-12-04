@@ -902,7 +902,8 @@ internal fun audioSessionId(context: Context): Int {
 // picture-dependent), so a per-file mode or a brightness change
 // evicted the shared instance. Each entry keeps its own ref count;
 // the app-start (warm) entry is never released by a player screen.
-private object LibVlcCache {
+// Internal (not private): the player screen acquires from it.
+internal object LibVlcCache {
     private data class Entry(
         val options: List<String>,
         val instance: LibVLC,
