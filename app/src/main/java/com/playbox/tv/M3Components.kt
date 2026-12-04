@@ -340,7 +340,7 @@ internal fun Modifier.zephFocus(
     // not scaled) still mark focus, so focus stays visible —
     // it just doesn't grow.
     val reduceMotion = isReduceMotion(LocalContext.current)
-    val focusAnim = tween<Float>(durationMillis = 300, easing = Motion.Emphasized)
+    val focusAnim = tween<Float>(durationMillis = 150, easing = Motion.Emphasized)
     val scale by animateFloatAsState(
         if (focused && enabled && !reduceMotion) focusScale else 1f,
         focusAnim, label = "zephFocusScale"
@@ -550,7 +550,7 @@ internal fun ZephCard(
         modifier = modifier.then(
             if (onClick != null) {
                 Modifier
-                    .zephFocus(interaction, cornerRadius = 16.dp)
+                    .zephFocus(interaction, focusScale = 1f, cornerRadius = 16.dp)
                     .clickable(interactionSource = interaction, indication = null) { onClick() }
             } else Modifier
         ),
