@@ -133,6 +133,7 @@ internal fun CrashNoteScreen(
     vlcDeath: Pair<String?, String?>? = null,
     preloadDeath: Boolean = false,
     trail: List<String> = emptyList(),
+    vlcInit: VlcInitSnapshot? = null,
     onContinue: () -> Unit
 ) {
     val continueFocus = remember { FocusRequester() }
@@ -205,6 +206,24 @@ internal fun CrashNoteScreen(
                 }
             } else if (note == null) {
                 Text("Last step reached: $lastStep", fontSize = 15.sp, color = Muted)
+            }
+            // 2.1.11: the persistent VLC init record — the stage
+            // the last init run reached, on which thread, whether
+            // LibVLC was constructed, and any Java error. A native
+            // death leaves this at RUNNING with no error: the
+            // process died inside the named stage.
+            if (vlcInit != null) {
+                Spacer(modifier = Modifier.height(20.dp))
+                Text("VLC initialization evidence:", fontSize = 15.sp, color = White)
+                Spacer(modifier = Modifier.height(4.dp))
+                Text("Status: ${vlcInit.status}", fontSize = 15.sp, color = Muted)
+                Text("Last operation: ${vlcInit.stage}", fontSize = 15.sp, color = Muted)
+                Text("Thread: ${vlcInit.thread}", fontSize = 15.sp, color = Muted)
+                Text("LibVLC constructed: ${if (vlcInit.engineCreated) "yes" else "no"}", fontSize = 15.sp, color = Muted)
+                if (vlcInit.error != null) {
+                    Text("Java error: ${vlcInit.error}", fontSize = 15.sp, color = Muted)
+                }
+                Text("Updated: ${Date(vlcInit.updatedAt)}", fontSize = 15.sp, color = Muted)
             }
         }
         Spacer(modifier = Modifier.height(28.dp))
