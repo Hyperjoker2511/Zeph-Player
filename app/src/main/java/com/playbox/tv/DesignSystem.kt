@@ -38,7 +38,6 @@ import androidx.compose.material.icons.outlined.Home
 import androidx.compose.material.icons.outlined.Movie
 import androidx.compose.material.icons.outlined.MusicNote
 import androidx.compose.material.icons.outlined.PlaylistPlay
-import androidx.compose.material.icons.outlined.Search
 import androidx.compose.material.icons.outlined.Settings
 import androidx.compose.material.icons.outlined.Wifi
 import androidx.compose.material3.Icon
@@ -181,8 +180,7 @@ internal val ZephPalette = DesignPalette(
 
 /** One icon set for the navigation — the design's rail glyphs
  * (chrome.tsx ITEMS): Home / Video (movie) / Audio (music_note) /
- * Browse (folder) / Playlists (playlist_play) / Settings, plus
- * Search as a button under the logo. The icon is FILLED when the
+ * Browse (folder) / Playlists (playlist_play) / Settings. The icon is FILLED when the
  * item is selected, outlined when it is not (the design's Icon
  * fill={sel}). */
 internal fun designIconFor(tab: Tab, selected: Boolean = false): ImageVector = when (tab) {
@@ -192,7 +190,6 @@ internal fun designIconFor(tab: Tab, selected: Boolean = false): ImageVector = w
     Tab.Browse -> if (selected) Icons.Filled.Folder else Icons.Outlined.Folder
     Tab.Playlists -> if (selected) Icons.Filled.PlaylistPlay else Icons.Outlined.PlaylistPlay
     Tab.Settings -> if (selected) Icons.Filled.Settings else Icons.Outlined.Settings
-    Tab.Search -> Icons.Outlined.Search
 }
 
 internal fun designLabelFor(tab: Tab): String = when (tab) {
@@ -202,7 +199,6 @@ internal fun designLabelFor(tab: Tab): String = when (tab) {
     Tab.Browse -> "Browse"
     Tab.Playlists -> "Playlists"
     Tab.Settings -> "Settings"
-    Tab.Search -> "Search"
 }
 
 // ---------- P2 — FLOATING RAIL + MENU LABELS (2026-11-24, plan v2 Patch 2) ----------
@@ -218,7 +214,7 @@ internal fun designLabelFor(tab: Tab): String = when (tab) {
 // Note on the plan's rail-item list: plan v2 P2 lists "Home, Videos,
 // Music, Folders/USB, Player, About" as the rail items, but those are
 // OwnTV's sections, not PlayBox's. PlayBox's real screens are the
-// five tabs (Home / Search / Explore / Library / Settings) + Player
+// five tabs (Home / Video / Audio / Browse / Playlists / Settings) + Player
 // pinned at the bottom. P2 keeps those five real tabs — inventing
 // Videos / Music / Folders / About tabs would be fake navigation to
 // screens that do not exist. If the user wants those sections as
@@ -321,8 +317,8 @@ internal const val FloatingRailHideDelayMs = 5000L
 // Shared by Nova, Qwen and Aura. Collapsible: icon-only (76dp) by
 // default, expands to 132dp with 15sp sofa-sized labels when it has
 // focus (D-pad) or the pointer hovers it. The logo is a play tile in
-// the palette's primary + "Zeph" when expanded. Five items — Home /
-// Search / Sources / Library / Settings — the same five in every
+// the palette's primary + "Zeph" when expanded. Six items — Home /
+// Video / Audio / Browse / Playlists / Settings — the same six in every
 // design. The selected item is a solid primary fill with on-primary
 // content; focus is a ring + a small scale-up. There is NO Player
 // button at the base (v5: the player opens from a video, not the
@@ -335,8 +331,7 @@ internal const val FloatingRailHideDelayMs = 5000L
 // (DesignRailContent) so both modes look and behave the same.
 
 /** The rail's inner content (2.0.0 design, chrome.tsx NavRail):
- * the Zeph logo tile at the top (30dp, 9dp radius), a Search
- * button under it (never selected, on-surface icon), then the six
+ * the Zeph logo tile at the top (30dp, 9dp radius), then the six
  * rail items centred (12dp apart), then the wifi icon at the base
  * — always shown, 18dp, on-surface-variant. The colours come from
  * the current theme (MaterialTheme), NOT a fixed palette, so the
@@ -347,11 +342,10 @@ internal const val FloatingRailHideDelayMs = 5000L
 private fun DesignRailContent(
     tab: Tab,
     onTab: (Tab) -> Unit,
-    onSearch: () -> Unit,
     modifier: Modifier = Modifier,
     // M23 (2.0.1): a requester for the selected tab item, so
     // MainActivity can return focus to the rail when an overlay
-    // (Details) closes and the focused element unmounts.
+    // closes and the focused element unmounts.
     selectedTabFocus: FocusRequester? = null
 ) {
     Column(
@@ -374,15 +368,6 @@ private fun DesignRailContent(
             )
         }
         Spacer(modifier = Modifier.height(12.dp))
-        // Search lives under the logo, NOT in the item list — the
-        // design puts it there, and on the Search route the rail's
-        // active item is Home.
-        RailCircleButton(
-            icon = Icons.Outlined.Search,
-            label = "Search",
-            onClick = onSearch
-        )
-        Spacer(modifier = Modifier.height(8.dp))
         // The six items, vertically centred; the area scrolls when
         // the screen is too short for all of them.
         Box(
@@ -397,11 +382,10 @@ private fun DesignRailContent(
                 listOf(Tab.Home, Tab.Video, Tab.Audio, Tab.Browse, Tab.Playlists, Tab.Settings).forEach { t ->
                     RailPillItem(
                         tab = t,
-                        // On the Search route the rail's active item is Home.
-                        selected = if (tab == Tab.Search) t == Tab.Home else tab == t,
+                        selected = tab == t,
                         onClick = { onTab(t) },
                         // M23: the selected tab carries the requester.
-                        focusRequester = if ((if (tab == Tab.Search) t == Tab.Home else tab == t)) selectedTabFocus else null
+                        focusRequester = if (tab == t) selectedTabFocus else null
                     )
                 }
             }
@@ -494,31 +478,6 @@ private fun RailPillItem(
     }
 }
 
-/** The Search button under the logo (2.0.0 design, chrome.tsx):
- * a 40dp circle with an on-surface icon. It is NEVER selected —
- * the design's Search IconButton carries no selected state.
- * Focus is the [data-f] outline only (no lift, no shadow). */
-@Composable
-private fun RailCircleButton(
-    icon: ImageVector,
-    label: String,
-    onClick: () -> Unit
-) {
-    val interaction = remember { MutableInteractionSource() }
-    Box(
-        modifier = Modifier.size(40.dp)
-            .zephFocus(interaction, focusScale = 1f, cornerRadius = 20.dp)
-            .clip(CircleShape)
-            .clickable(interactionSource = interaction, indication = null) { onClick() },
-        contentAlignment = Alignment.Center
-    ) {
-        Icon(
-            icon, contentDescription = label,
-            tint = MaterialTheme.colorScheme.onSurface,
-            modifier = Modifier.size(24.dp)
-        )
-    }
-}
 
 /** The docked rail (2.0.0 design): a flat 88dp surface strip, left,
  * labels always on. `labelMode` is kept for API stability — the
@@ -528,13 +487,12 @@ private fun RailCircleButton(
 internal fun DesignRail(
     tab: Tab,
     onTab: (Tab) -> Unit,
-    onSearch: () -> Unit,
     labelMode: RailLabelMode = RailLabelMode.ALWAYS,
     modifier: Modifier = Modifier,
     selectedTabFocus: FocusRequester? = null
 ) {
     DesignRailContent(
-        tab = tab, onTab = onTab, onSearch = onSearch,
+        tab = tab, onTab = onTab,
         modifier = modifier.width(DesignRailWidth).fillMaxHeight(),
         selectedTabFocus = selectedTabFocus
     )
@@ -556,8 +514,8 @@ internal fun DesignRail(
  * 2.0.3: explicit rail bridge. The content is a LazyColumn, and
  * Compose's focus search from inside a lazy list cannot find
  * the rail to the left — so Left from the content did nothing
- * and the user could never reach Settings / Search / the other
- * tabs (2.0.2 only made the ring brighter, which is useless if
+ * and the user could never reach Settings / the other tabs
+ * (2.0.2 only made the ring brighter, which is useless if
  * focus can't get there). This intercepts DPAD_LEFT while focus
  * is in the content: it first tries the normal move (so Left
  * still steps between cards in a horizontal row), and only when
@@ -569,15 +527,8 @@ internal fun RailLayout(
     labelMode: RailLabelMode,
     tab: Tab,
     onTab: (Tab) -> Unit,
-    onSearch: () -> Unit,
     modifier: Modifier = Modifier,
     selectedTabFocus: FocusRequester? = null,
-    // 2.1.1 (nav pass, E4): true while the Details overlay is open.
-    // The Left bridge must not fire then — Details sits inside the
-    // content Box, so Left from a Details button would otherwise jump
-    // focus to the rail behind the open overlay and focus appears to
-    // vanish. When Details is open, Left stays inside Details.
-    detailsOpen: Boolean = false,
     content: @Composable () -> Unit
 ) {
     // Which panel currently holds focus — tracked so Left is only
@@ -588,12 +539,8 @@ internal fun RailLayout(
     Row(
         modifier = modifier.fillMaxSize().padding(horizontal = 24.dp)
             .onPreviewKeyEvent { event ->
-                // 2.1.1 (nav pass, E4): the Left bridge is gated on
-                // !detailsOpen — while Details is open, Left stays
-                // inside Details (default focus search) and never
-                // jumps to the rail behind the overlay.
                 if (event.key == Key.DirectionLeft &&
-                    event.type == KeyEventType.KeyDown && contentHasFocus && !detailsOpen
+                    event.type == KeyEventType.KeyDown && contentHasFocus
                 ) {
                     // Normal move first (previous card in a row).
                     val moved = runCatching {
@@ -606,7 +553,7 @@ internal fun RailLayout(
                     }
                     true
                 } else if (event.key == Key.DirectionRight &&
-                    event.type == KeyEventType.KeyDown && !contentHasFocus && !detailsOpen
+                    event.type == KeyEventType.KeyDown && !contentHasFocus
                 ) {
                     // 2.1.1 (nav pass, E5): the Right bridge — the
                     // mirror of the Left bridge. Before, Right from
@@ -626,7 +573,7 @@ internal fun RailLayout(
             modifier = Modifier.width(DesignRailWidth).fillMaxHeight()
                 .background(MaterialTheme.colorScheme.surface)
         ) {
-            DesignRail(tab = tab, onTab = onTab, onSearch = onSearch, labelMode = labelMode, selectedTabFocus = selectedTabFocus)
+            DesignRail(tab = tab, onTab = onTab, labelMode = labelMode, selectedTabFocus = selectedTabFocus)
         }
         Box(
             modifier = Modifier.weight(1f).fillMaxHeight()
