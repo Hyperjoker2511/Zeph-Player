@@ -47,7 +47,6 @@ import androidx.compose.material.icons.filled.Refresh
 import androidx.compose.material.icons.filled.Schedule
 import androidx.compose.material.icons.filled.Shuffle
 import androidx.compose.material.icons.filled.Stream
-import androidx.compose.material.icons.outlined.Info
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
@@ -114,8 +113,7 @@ import java.util.Locale
 //     container) — the design's genre · year · resolution does not
 //     exist in the scan (no media tags are read). "Newest" sorts by
 //     date added, not release year, for the same reason.
-//   - The hero Details button opens Zeph's Details (onOpen), and the
-//     stream dialog plays through the same URL path as the Network
+//   - The stream dialog plays through the same URL path as the Network
 //     screen (http/https/rtsp/rtmp/nfs).
 
 @Composable
@@ -347,7 +345,6 @@ internal fun M3HomeScreen(
                         featured = featured,
                         heroIndex = heroI,
                         onPlay = { onPlay(heroItem, all) },
-                        onOpen = { onOpen(heroItem, all) },
                         modifier = Modifier.riseIn(120)
                     )
                     Spacer(modifier = Modifier.height(24.dp))
@@ -562,7 +559,6 @@ private fun M3HomeHero(
     featured: List<VideoItem>,
     heroIndex: Int,
     onPlay: () -> Unit,
-    onOpen: () -> Unit,
     modifier: Modifier = Modifier
 ) {
     val resumeFocus = remember { FocusRequester() }
@@ -720,26 +716,6 @@ private fun M3HomeHero(
                             )
                             Text(
                                 if (resumeFraction > 0f) "Resume ${TimeFormatter.format(resumeMs)}" else "Play",
-                                style = MaterialTheme.typography.labelLarge,
-                                color = Color.White
-                            )
-                        }
-                        val detailsInteraction = remember { MutableInteractionSource() }
-                        Row(
-                            modifier = Modifier
-                                .clip(CircleShape)
-                                .zephFocus(detailsInteraction, focusScale = 1.0f, cornerRadius = 24.dp)
-                                .clickable(interactionSource = detailsInteraction, indication = null) { onOpen() }
-                                .padding(horizontal = 12.dp, vertical = 12.dp),
-                            verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.spacedBy(8.dp)
-                        ) {
-                            Icon(
-                                Icons.Outlined.Info, contentDescription = null,
-                                tint = Color.White, modifier = Modifier.size(20.dp)
-                            )
-                            Text(
-                                "Details",
                                 style = MaterialTheme.typography.labelLarge,
                                 color = Color.White
                             )
