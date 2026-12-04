@@ -2,6 +2,7 @@ package com.playbox.tv
 
 import android.content.ContentUris
 import android.content.Context
+import java.io.File
 import android.hardware.display.DisplayManager
 import android.media.MediaExtractor
 import android.media.MediaFormat
@@ -189,6 +190,16 @@ internal fun listRowSub(item: VideoItem): String? {
 
 /** The File / Format / Size / Duration / Resolution / Audio tracks /
  * Subtitle tracks rows for the player's Info tab. */
+/** The file's date (MediaStore DATE_ADDED, or last-modified for folders)
+ * as "4 Dec 2026". "—" when unknown. */
+internal fun formatFileDate(dateAddedSec: Long): String {
+    if (dateAddedSec <= 0) return "—"
+    return runCatching {
+        java.text.SimpleDateFormat("d MMM yyyy", java.util.Locale.getDefault())
+            .format(java.util.Date(dateAddedSec * 1000L))
+    }.getOrDefault("—")
+}
+
 internal fun videoInfoRows(
     item: VideoItem,
     sizeLabel: String,
@@ -199,6 +210,7 @@ internal fun videoInfoRows(
     "File" to item.name,
     "Format" to containerOf(item),
     "Size" to sizeLabel,
+    "Date" to formatFileDate(item.dateAddedSec),
     "Duration" to TimeFormatter.format(item.durationMs),
     "Resolution" to resolution.ifBlank { "—" },
     "Audio tracks" to audioCount.toString(),
@@ -627,9 +639,135 @@ internal fun mediaStoreUriFor(context: Context, item: VideoItem): Uri? {
 }
 
 /** Merges the queue into the play list, deduped by path. (unit-tested) */
+/** Merge a queued list into a play list, de-duplicated by path.
+ * 2.1.9: no main-code callers remain (the Details queue is gone with
+ * the Details page) — kept because Patch3Test covers it. */
 internal fun mergeQueue(list: List<VideoItem>, queued: List<VideoItem>): List<VideoItem> {
     val seen = list.map { it.path }.toMutableSet()
     val out = list.toMutableList()
     queued.forEach { if (seen.add(it.path)) out.add(it) }
     return out
+}
+
+// ---------- 2.1.9: delete a video (moved from the deleted Details page) ----------
+// The player gear's Delete row uses these. Same behaviour as the
+// Details page's Patch 7 delete — nothing renamed or changed.
+
+/** Delete outcome: gone, failed, or needs the user's approval
+ * (a MediaStore file this app doesn't own); the caller launches the
+ * intent sender and, on approval, the system performs the delete
+ * and the caller clears the library entries via [forgetDeletedItem]. */
+internal sealed interface DeleteOutcome {
+    object Deleted : DeleteOutcome
+    object Failed : DeleteOutcome
+    class NeedsConsent(val intentSender: android.content.IntentSender) : DeleteOutcome
+}
+
+/** Clear a deleted file's resume position, favourite flag and
+ * playlist entries. Only ever called once the file itself is
+ * gone, so a failed delete never removes entries for a file that
+ * still exists. */
+internal fun forgetDeletedItem(context: android.content.Context, item: VideoItem) {
+    runCatching { clearResumePosition(context, item.path) }
+    runCatching {
+        if (LibraryStores.isFavourite(context, item.path)) {
+            LibraryStores.toggleFavourite(context, item.path)
+        }
+    }
+    runCatching {
+        LibraryStores.playlistNames(context).forEach { name ->
+            LibraryStores.removeFromPlaylist(context, name, item.path)
+        }
+    }
+}
+
+/** The MediaStore row for a raw file path, if the file is indexed.
+ * The Files collection covers video and audio alike. */
+private fun mediaStoreUriForPath(context: android.content.Context, path: String): Uri? {
+    val collection = android.provider.MediaStore.Files.getContentUri("external")
+    return try {
+        context.contentResolver.query(
+            collection,
+            arrayOf(android.provider.MediaStore.Files.FileColumns._ID),
+            "${android.provider.MediaStore.Files.FileColumns.DATA} = ?",
+            arrayOf(path),
+            null
+        )?.use { cursor ->
+            if (cursor.moveToFirst()) {
+                android.content.ContentUris.withAppendedId(collection, cursor.getLong(0))
+            } else null
+        }
+    } catch (_: Exception) { null }
+}
+
+/** The consent sender for deleting [uri]: on Android 11+ the
+ * platform delete request (one approval covers the delete); on
+ * Android 10 the sender the RecoverableSecurityException itself
+ * carries. */
+private fun deleteConsentSender(
+    context: android.content.Context,
+    uri: Uri,
+    e: android.app.RecoverableSecurityException
+): android.content.IntentSender =
+    if (android.os.Build.VERSION.SDK_INT >= 30) {
+        android.provider.MediaStore.createDeleteRequest(context.contentResolver, listOf(uri)).intentSender
+    } else {
+        e.userAction.actionIntent.intentSender
+    }
+
+/** Patch 7: delete a video — the file itself (a local path, or a
+ * content:// URI via the ContentResolver), plus its resume
+ * position, favourite and playlist entries.
+ * 2.1.0 (audit N26): the old version swallowed
+ * RecoverableSecurityException, so on Android 11+ a MediaStore
+ * video the app doesn't own could NEVER be deleted from here —
+ * the tap just did nothing — and a raw-path delete left the
+ * MediaStore row behind as a ghost entry. Now: an indexed file
+ * is deleted through the resolver (file and row together), a
+ * consent requirement comes back as [DeleteOutcome.NeedsConsent]
+ * for the caller to launch, and a plain file delete also removes
+ * any MediaStore row for the path. Network files (smb/ftp/sftp/
+ * http) are not deletable from here — the caller hides Delete
+ * for them instead of offering a delete that cannot work. */
+internal fun deleteVideoFile(context: android.content.Context, item: VideoItem): DeleteOutcome {
+    val resolver = context.contentResolver
+    val outcome: DeleteOutcome = try {
+        when {
+            item.path.startsWith("content://") -> {
+                val uri = Uri.parse(item.path)
+                try {
+                    if (resolver.delete(uri, null, null) > 0) DeleteOutcome.Deleted
+                    else DeleteOutcome.Failed
+                } catch (e: android.app.RecoverableSecurityException) {
+                    DeleteOutcome.NeedsConsent(deleteConsentSender(context, uri, e))
+                }
+            }
+            item.path.startsWith("/") -> {
+                val storeUri = mediaStoreUriForPath(context, item.path)
+                var handled: DeleteOutcome? = null
+                if (storeUri != null) {
+                    handled = try {
+                        if (resolver.delete(storeUri, null, null) > 0) DeleteOutcome.Deleted else null
+                    } catch (e: android.app.RecoverableSecurityException) {
+                        DeleteOutcome.NeedsConsent(deleteConsentSender(context, storeUri, e))
+                    }
+                }
+                handled ?: run {
+                    // Not indexed, or the row delete didn't take:
+                    // delete the file directly, then remove any
+                    // MediaStore row so no ghost entry remains.
+                    val f = File(item.path)
+                    if (f.exists() && f.delete()) {
+                        if (storeUri != null) {
+                            runCatching { resolver.delete(storeUri, null, null) }
+                        }
+                        DeleteOutcome.Deleted
+                    } else DeleteOutcome.Failed
+                }
+            }
+            else -> DeleteOutcome.Failed
+        }
+    } catch (_: Exception) { DeleteOutcome.Failed }
+    if (outcome == DeleteOutcome.Deleted) forgetDeletedItem(context, item)
+    return outcome
 }
