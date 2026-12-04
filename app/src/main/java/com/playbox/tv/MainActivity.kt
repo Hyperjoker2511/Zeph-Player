@@ -86,7 +86,7 @@ import java.io.File
  *
  * Adapted to local files only. The design's demo catalogue (movies,
  * series, profiles, streaming) is NOT built: there is no sign-in, no
- * profiles screen, no fake catalogue. Home / Library / Search show the
+ * profiles screen, no fake catalogue. Home / Library show the
  * user's real local videos, music and USB folders, with honest empty
  * states when there is nothing there yet.
  */
@@ -270,20 +270,7 @@ private fun PlayBoxApp() {
     // restarting at Home with the place forgotten. The back stack
     // and player internals are deliberately NOT persisted.
     var tab by rememberSaveable { mutableStateOf(Tab.Home) }
-    var details by rememberSaveable(stateSaver = VideoItemSaver) { mutableStateOf<VideoItem?>(null) }
-    // M23 (2.0.1): return focus to the rail when Details closes.
-    // Closing Details unmounted the focused Play FAB, leaving
-    // focus nowhere — the remote did nothing until the user
-    // somehow re-focused. This only fires on the close
-    // transition (was open, now closed), not on first launch.
     val railTabFocus = remember { FocusRequester() }
-    var prevDetails by remember { mutableStateOf<VideoItem?>(null) }
-    LaunchedEffect(details) {
-        if (prevDetails != null && details == null) {
-            runCatching { railTabFocus.requestFocus() }
-        }
-        prevDetails = details
-    }
     var playing by rememberSaveable(stateSaver = VideoItemSaver) { mutableStateOf<VideoItem?>(null) }
     var playList by remember { mutableStateOf<List<VideoItem>>(emptyList()) }
     // Patch 5: the full Now Playing screen is showing (audio only).
@@ -302,18 +289,11 @@ private fun PlayBoxApp() {
     // Patch 5's Now Playing, which also reads this state.
     var playerIsPlaying by remember { mutableStateOf(false) }
     var shuffleOn by remember { mutableStateOf(false) }
-    // Patch 3: videos the user queued from a Details page — merged into
-    // the play list when playback starts, then cleared.
-    var queued by remember { mutableStateOf<List<VideoItem>>(emptyList()) }
-    // Batch 1.3 (B3): the list the video was opened from, so "Up next"
-    // follows the folder/USB list instead of a random MediaStore video.
-    var detailList by remember { mutableStateOf<List<VideoItem>>(emptyList()) }
     // Batch 1.3 (B1): "Play from start" passes through to the player.
     var playFromStart by remember { mutableStateOf(false) }
     // Batch 2 (DLNA): a cast video plays at 1x — a sender expects normal
     // speed, not the user's default. Null = use the saved default.
     var playStartSpeed by remember { mutableStateOf<Float?>(null) }
-    var search by remember { mutableStateOf("") }
     // Patch 4 (exit confirm): Back on Home asks "Exit Zeph Player?"
     // instead of leaving the app half-alive in the background.
     var showExitDialog by remember { mutableStateOf(false) }
@@ -370,7 +350,7 @@ private fun PlayBoxApp() {
     }
 
     // Patch 2: "Recently played" — recorded whenever a video starts,
-    // whichever way it was opened (Home, Details, cast, share).
+    // whichever way it was opened (Home, cast, share).
     LaunchedEffect(playing) {
         playing?.let { LibraryStores.recordRecent(context, it.path) }
     }
@@ -397,10 +377,6 @@ private fun PlayBoxApp() {
     // form, opened from Sources. A nonce — each tap opens the form
     // again even if it was already shown once.
     var networkAddFormRequest by remember { mutableStateOf(0) }
-    // v7 (Home SearchBar mic): the mic on Home opens Search AND
-    // starts voice input there. A nonce — each tap starts a new
-    // listen, even if Search is already open.
-    var voiceSearchRequest by remember { mutableStateOf(0) }
     // v5 (1.9.0): the theme choice — preset + custom seed. Kept in
     // state so changing it in Settings re-renders the whole app at
     // once; saved to prefs so it survives a restart.
@@ -529,10 +505,10 @@ private fun PlayBoxApp() {
         }
     }
     // Patch 4 (exit confirm): Back only asks on Home. Back from
-    // Details, the player, Library or Settings just goes back to
-    // Home — the player and details screens have their own
-    // BackHandlers, and this one is only enabled on a tab screen.
-    BackHandler(enabled = playing == null && details == null && settingsPage == null && !showCrashGate && !showRationale) {
+    // the player, Library or Settings just goes back to
+    // Home — the player screen has its own BackHandler, and
+    // this one is only enabled on a tab screen.
+    BackHandler(enabled = playing == null && settingsPage == null && !showCrashGate && !showRationale) {
         if (tab != Tab.Home) {
             tab = Tab.Home
         } else {
@@ -547,7 +523,7 @@ private fun PlayBoxApp() {
     // played — on any tab it asked "Exit?" instead of going Home.
     // Now: on a non-Home tab Back goes Home first (like the tab
     // handler); only on Home does it ask to exit.
-    BackHandler(enabled = playingItem != null && !playingItem.isVideo && playingEngine == PlayerEngine.MEDIA3 && !nowPlayingOpen && details == null && settingsPage == null) {
+    BackHandler(enabled = playingItem != null && !playingItem.isVideo && playingEngine == PlayerEngine.MEDIA3 && !nowPlayingOpen && settingsPage == null) {
         if (tab != Tab.Home) {
             tab = Tab.Home
         } else {
@@ -590,8 +566,8 @@ private fun PlayBoxApp() {
             // The exiting player/Now Playing content stays composed
             // for its exit transition, after `playing` has already
             // been cleared — it must keep showing the item it was
-            // playing (the same last-item pattern the Details
-            // overlay uses below), not read a null.
+            // playing (the same last-item pattern — keep showing the
+            // item it was playing), not read a null.
             var lastPlayingItem by remember { mutableStateOf<VideoItem?>(null) }
             var lastPlayingEngine by remember { mutableStateOf(PlayerEngine.MEDIA3) }
             LaunchedEffect(playingItem, playingEngine) {
@@ -796,7 +772,7 @@ private fun PlayBoxApp() {
                         Tab.Home -> M3HomeScreen(
                             videos = videos, audio = audio,
                             loading = !libraryLoaded, permissionDenied = permissionDenied,
-                            onOpen = { item, list -> details = item; detailList = list },
+                            onOpen = { item, list -> playing = item; playList = list; playFromStart = false; playStartSpeed = null; nowPlayingOpen = true },
                             onPlay = { item, list -> playing = item; playList = list; playFromStart = false; playStartSpeed = null; nowPlayingOpen = true },
                             onPlayFromStart = { item, list -> playing = item; playList = list; playFromStart = true; playStartSpeed = null; nowPlayingOpen = true },
                             onLibrary = { mode -> goLibraryMode(mode) },
@@ -804,22 +780,13 @@ private fun PlayBoxApp() {
                             onRefresh = { refreshNonce++ },
                             onSettings = { tab = Tab.Settings }
                         )
-                        Tab.Search -> M3SearchScreen(
-                            items = all, search = search, onSearch = { search = it },
-                            voiceRequest = voiceSearchRequest,
-                            onOpen = { item, list -> details = item; detailList = list },
-                            // Patch 6: a song plays straight into Now
-                            // Playing (the design's playTracks); a
-                            // video opens Details.
-                            onPlayFromStart = { item, list -> playing = item; playList = list; playFromStart = true; playStartSpeed = null; nowPlayingOpen = true }
-                        )
                         // 2.0.0 (Patch 4): Browse is the design's
                         // screen — storage cards, network rows and
                         // one folder view for local + network. The
                         // old Sources screen is deleted.
                         Tab.Browse -> M3BrowseScreen(
                             videos = videos, audio = audio,
-                            onOpen = { item, list -> details = item; detailList = list },
+                            onOpen = { item, list -> playing = item; playList = list; playFromStart = false; playStartSpeed = null; nowPlayingOpen = true },
                             onPlayFromStart = { item, list -> playing = item; playList = list; playFromStart = true; playStartSpeed = null; nowPlayingOpen = true },
                             networkServer = networkServer, onNetworkServer = { networkServer = it },
                             networkPath = networkPath, onNetworkPath = { networkPath = it },
@@ -846,8 +813,7 @@ private fun PlayBoxApp() {
                         // Patch 5 rebuilds it.
                         Tab.Video -> M3VideoScreen(
                             videos = videos, loading = !libraryLoaded,
-                            onOpen = { item, list -> details = item; detailList = list },
-                            onSearch = { tab = Tab.Search }
+                            onOpen = { item, list -> playing = item; playList = list; playFromStart = false; playStartSpeed = null; nowPlayingOpen = true },
                         )
                         // 2.0.0 (Patch 5): the Playlists tab is the
                         // design's screen now — grid + detail +
@@ -857,7 +823,7 @@ private fun PlayBoxApp() {
                             playing = playing,
                             isPlaying = playing != null && playerIsPlaying,
                             onPlayAudio = { item, list -> playing = item; playList = list; playFromStart = false; playStartSpeed = null; nowPlayingOpen = true },
-                            onOpen = { item, list -> details = item; detailList = list }
+                            onOpen = { item, list -> playing = item; playList = list; playFromStart = false; playStartSpeed = null; nowPlayingOpen = true }
                         )
                         Tab.Settings -> M3SettingsScreen(
                             onPrivacy = { settingsPage = "privacy" },
@@ -872,13 +838,9 @@ private fun PlayBoxApp() {
                     }
                 }
                 // v7: the tab content lives in a SharedTransitionLayout
-                // so a video cover can morph into the Details hero
-                // (S14), and Details opens as an overlay BESIDE the
-                // rail (D1) instead of replacing the whole screen.
+                // so video covers can share elements on navigation (S14).
                 // The overlay keeps the last item while it exits, so
                 // the hero can morph back to its card.
-                var lastDetails by remember { mutableStateOf<VideoItem?>(null) }
-                LaunchedEffect(details) { if (details != null) lastDetails = details }
                 val tabSwitch: AnimatedContentTransitionScope<Tab>.() -> ContentTransform = {
                     // 2.1.0 (motion batch, audit MOT-6/MOT-36): the
                     // 2.0.0 design's 420ms fade-through held opacity
@@ -896,14 +858,6 @@ private fun PlayBoxApp() {
                     } else {
                         fadeIn(Motion.screenEnterSpec()) togetherWith fadeOut(Motion.screenExitSpec())
                     }
-                }
-                val detailsPlay: (VideoItem, Boolean) -> Unit = { item, fromStart ->
-                    playing = item
-                    nowPlayingOpen = true
-                    playList = mergeQueue(detailList.ifEmpty { all }, queued)
-                    queued = emptyList()
-                    playFromStart = fromStart
-                    details = null
                 }
                 // 2.0.0: one rail, every screen size — the phone gets
                 // the same compact 88dp rail as the TV (the §11
@@ -929,12 +883,7 @@ private fun PlayBoxApp() {
                                 }
                                 tab = t
                             },
-                            onSearch = { tab = Tab.Search },
                             selectedTabFocus = railTabFocus,
-                            // 2.1.1 (nav pass, E4): while Details is open,
-                            // the Left bridge must not fire — it would jump
-                            // focus to the rail behind the overlay.
-                            detailsOpen = details != null
                         ) {
                             Box(modifier = Modifier.fillMaxSize()) {
                                 AnimatedContent(
@@ -973,15 +922,6 @@ private fun PlayBoxApp() {
                                         )
                                     }
                                 }
-                                DetailsOverlay(
-                                    details = details, lastDetails = lastDetails,
-                                    detailList = detailList, all = all, queued = queued,
-                                    onPlay = detailsPlay,
-                                    onQueue = { item -> queued = mergeQueue(queued, listOf(item)) },
-                                    onOpen = { item -> details = item },
-                                    onBack = { details = null },
-                                    onSeeAll = { details = null; tab = Tab.Video }
-                                )
                             }
                         }
                     }
@@ -994,52 +934,6 @@ private fun PlayBoxApp() {
     }
 }
 
-/** v7 (D1/S14): Details opens as an overlay over the tab content —
- * the rail (or the bottom tab strip on a phone) stays visible, and
- * the hero morphs from the video cover that opened it. The last
- * item is kept while the overlay exits, so the hero can morph back
- * to its card. A plain composable: the hero reads the shared
- * transition from the composition local, it needs no scope here. */
-@Composable
-private fun DetailsOverlay(
-    details: VideoItem?,
-    lastDetails: VideoItem?,
-    detailList: List<VideoItem>,
-    all: List<VideoItem>,
-    queued: List<VideoItem>,
-    onPlay: (VideoItem, Boolean) -> Unit,
-    onQueue: (VideoItem) -> Unit,
-    onOpen: (VideoItem) -> Unit,
-    onBack: () -> Unit,
-    // 1.9.1 (D12): "See all" in Up next — exits the overlay and
-    // opens the Library. It lives here as a callback because this
-    // composable owns neither the details state nor the tab.
-    onSeeAll: () -> Unit = {}
-) {
-    AnimatedVisibility(
-        visible = details != null,
-        enter = fadeIn(Motion.soft()) + scaleIn(Motion.soft(), initialScale = 0.98f),
-        exit = fadeOut(Motion.soft()) + scaleOut(Motion.soft(), targetScale = 0.98f),
-        modifier = Modifier.fillMaxSize()
-    ) {
-        // The AnimatedVisibilityScope is this lambda's receiver —
-        // capture it before the Box, whose own scope would shadow it.
-        val animScope = this
-        val item = lastDetails ?: return@AnimatedVisibility
-        Box(modifier = Modifier.fillMaxSize().background(MaterialTheme.colorScheme.background)) {
-            M3DetailsScreen(
-                item = item,
-                list = detailList.ifEmpty { all },
-                onBack = onBack,
-                onPlay = onPlay,
-                onQueue = onQueue,
-                onOpen = onOpen,
-                onSeeAll = onSeeAll,
-                animatedVisibilityScope = animScope
-            )
-        }
-    }
-}
 
 /** Patch 4 (exit confirm): "Exit Zeph Player?" — shown only when
  * Back is pressed on Home. Exit closes the app fully. Stay just
