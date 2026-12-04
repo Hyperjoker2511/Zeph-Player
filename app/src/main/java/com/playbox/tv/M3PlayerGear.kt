@@ -134,7 +134,7 @@ internal fun M3SettingsRow(
         modifier = modifier
             .fillMaxWidth()
             .clip(RoundedCornerShape(16.dp))
-            .zephFocus(interaction, cornerRadius = 16.dp)
+            .zephFocus(interaction, focusScale = 1f, cornerRadius = 16.dp)
             .clickable(interactionSource = interaction, indication = null, onClick = onClick)
     )
 }
