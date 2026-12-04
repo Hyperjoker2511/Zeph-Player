@@ -131,6 +131,7 @@ internal fun CrashNoteScreen(
     note: String?,
     lastStep: String,
     vlcDeath: Pair<String?, String?>? = null,
+    preloadDeath: Boolean = false,
     trail: List<String> = emptyList(),
     onContinue: () -> Unit
 ) {
@@ -171,6 +172,16 @@ internal fun CrashNoteScreen(
                         else -> append(", so this one opened in Media3 instead — change it back anytime.")
                     }
                 },
+                fontSize = 20.sp, color = White
+            )
+        }
+        // 2.1.10: the preload died at app start — say so plainly,
+        // and that the preload is off so the app could open.
+        if (preloadDeath) {
+            Spacer(modifier = Modifier.height(16.dp))
+            Text(
+                "VLC's libraries died while loading at app start, so the preload is off. " +
+                    "Tapping Play will still try VLC the old way — if that crashes too, it falls back to Media3.",
                 fontSize = 20.sp, color = White
             )
         }
