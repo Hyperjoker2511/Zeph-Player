@@ -241,7 +241,7 @@ private fun CategoryRow(
                 if (selected) MaterialTheme.colorScheme.secondaryContainer
                 else Color.Transparent
             )
-            .zephFocus(interaction, cornerRadius = 36.dp)
+            .zephFocus(interaction, focusScale = 1f, cornerRadius = 36.dp)
             .clickable(interactionSource = interaction, indication = null) { onSelect() }
             .then(if (focusRequester != null) Modifier.focusRequester(focusRequester) else Modifier)
             .padding(horizontal = 16.dp, vertical = 14.dp),
@@ -506,7 +506,7 @@ private fun AppearancePanel(
                 verticalAlignment = Alignment.CenterVertically,
                 horizontalArrangement = Arrangement.spacedBy(12.dp),
                 modifier = Modifier.fillMaxWidth()
-                    .zephFocus(pickColourInteraction, cornerRadius = 16.dp)
+                    .zephFocus(pickColourInteraction, focusScale = 1f, cornerRadius = 16.dp)
                     .clickable(interactionSource = pickColourInteraction, indication = null) { showColourPicker = true }
             ) {
                 Box(
