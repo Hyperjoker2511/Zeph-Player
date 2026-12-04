@@ -1,9 +1,13 @@
 package com.playbox.tv
 
 import android.content.Context
+import android.content.Intent
 import android.media.audiofx.Equalizer
 import android.media.audiofx.LoudnessEnhancer
 import androidx.activity.compose.BackHandler
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.contract.ActivityResultContracts
+import androidx.activity.result.IntentSenderRequest
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.layout.Arrangement
@@ -24,6 +28,7 @@ import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -34,7 +39,10 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 
 // ---------- Patch 5 (Qwen player gear) ----------
 // The gear sheet: Playback / Subtitles / Audio / Video, expanding from
@@ -180,9 +188,67 @@ internal fun GearSheet(
     onPlayAsAudio: (Boolean) -> Unit,
     videoInfo: List<Pair<String, String>>,
     onClose: () -> Unit,
+    onFileDeleted: () -> Unit,
     focusRequester: FocusRequester
 ) {
     val context = LocalContext.current
+    val scope = rememberCoroutineScope()
+    // 2.1.9: the file's actions (favourite / playlist / share /
+    // delete) live here now that the Details page is gone — the
+    // top rows of this panel, easy to see while watching.
+    var isFav by remember { mutableStateOf(LibraryStores.isFavourite(context, item.path)) }
+    var playlistNames by remember { mutableStateOf(LibraryStores.playlistNames(context)) }
+    var confirmDelete by remember { mutableStateOf(false) }
+    // 2.1.9: Delete in flight — the row stays live while the first
+    // delete runs on IO, so a quick second confirm would delete an
+    // already-gone file and wrongly report failure. Ignore the row
+    // until the first delete settles.
+    var deleteRunning by remember { mutableStateOf(false) }
+    // Patch 7: Delete — only for files on the device (local path
+    // or content://). Network files (SMB/FTP) cannot be deleted
+    // from here, so they get no Delete row at all.
+    val canDelete = item.path.startsWith("/") || item.path.startsWith("content://")
+    // 2.1.0 (audit N26): the platform delete-consent flow. When a
+    // delete needs the user's approval (a MediaStore file this app
+    // doesn't own, Android 11+), deleteVideoFile returns the
+    // consent sender; this launcher shows the system approval and,
+    // on OK, the file is gone — clear its library entries and
+    // close the player. On refusal, say so plainly.
+    val deleteConsentLauncher = rememberLauncherForActivityResult(
+        ActivityResultContracts.StartIntentSenderForResult()
+    ) { result ->
+        if (result.resultCode == android.app.Activity.RESULT_OK) {
+            forgetDeletedItem(context, item)
+            onFileDeleted()
+        } else {
+            deleteRunning = false
+            onStatus("Couldn't delete this file")
+        }
+    }
+    // D8: Share — the file itself when MediaStore knows it (a
+    // content:// URI, never a raw file://), else the name + path
+    // as text. No FileProvider exists in the app.
+    fun shareItem() {
+        scope.launch(Dispatchers.IO) {
+            val uri = mediaStoreUriFor(context, item)
+            withContext(Dispatchers.Main) {
+                val intent = if (uri != null) {
+                    Intent(Intent.ACTION_SEND).apply {
+                        type = if (item.isVideo) "video/*" else "audio/*"
+                        putExtra(Intent.EXTRA_STREAM, uri)
+                        addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
+                    }
+                } else {
+                    Intent(Intent.ACTION_SEND).apply {
+                        type = "text/plain"
+                        putExtra(Intent.EXTRA_TEXT, "${item.name}\n${item.path}")
+                    }
+                }
+                context.startActivity(Intent.createChooser(intent, "Share ${item.name}"))
+            }
+        }
+    }
+
     // null = the main list; otherwise the open sub-list.
     var section by remember { mutableStateOf<String?>(null) }
     // M14 (2.0.1): Close is reachable via Up from the first row.
@@ -228,6 +294,7 @@ internal fun GearSheet(
         "ab" -> "A–B repeat"
         "jump" -> "Jump to time"
         "bookmarks" -> "Bookmarks"
+        "playlists" -> "Add to playlist"
         "info" -> "Video information"
         else -> "Player settings"
     }
@@ -237,7 +304,7 @@ internal fun GearSheet(
         .focusProperties { up = closeFocus }
 
     Column(
-        modifier = Modifier.width(680.dp).fillMaxHeight()
+        modifier = Modifier.width(440.dp).fillMaxHeight()
             .background(
                 MaterialTheme.colorScheme.surfaceContainer,
                 RoundedCornerShape(topStart = 32.dp, bottomStart = 32.dp)
@@ -259,7 +326,24 @@ internal fun GearSheet(
             when (section) {
                 null -> {
                     item {
-                        M3SettingsRow("Audio track", audioSummary, modifier = firstRow) { section = "audio" }
+                        M3SettingsRow(if (isFav) "Favourite" else "Add to favourites", if (isFav) "Saved in Favourites" else "Save in Favourites", modifier = firstRow, showChevron = false) {
+                            isFav = LibraryStores.toggleFavourite(context, item.path)
+                            onStatus(if (isFav) "Added to favourites" else "Removed from favourites")
+                        }
+                    }
+                    item {
+                        M3SettingsRow("Add to playlist", "Save to a playlist") { section = "playlists" }
+                    }
+                    item {
+                        M3SettingsRow("Share", "Send this file to another app", showChevron = false) { shareItem() }
+                    }
+                    if (canDelete) {
+                        item {
+                            M3SettingsRow("Delete", "Delete this file from your device", showChevron = false) { if (!deleteRunning) confirmDelete = true }
+                        }
+                    }
+                    item {
+                        M3SettingsRow("Audio track", audioSummary) { section = "audio" }
                     }
                     item {
                         M3SettingsRow("Subtitles", subSummary) { section = "subtitles" }
@@ -580,6 +664,24 @@ internal fun GearSheet(
                         }
                     }
                 }
+                "playlists" -> {
+                    playlistNames.forEach { name ->
+                        item {
+                            M3SettingsRow(name, "Add to this playlist", showChevron = false) {
+                                LibraryStores.addToPlaylist(context, name, item.path)
+                                onStatus("Added to $name")
+                            }
+                        }
+                    }
+                    item {
+                        M3SettingsRow("New playlist", "Create a playlist with this video", showChevron = false) {
+                            val name = LibraryStores.nextPlaylistName(context)
+                            LibraryStores.addToPlaylist(context, name, item.path)
+                            playlistNames = LibraryStores.playlistNames(context)
+                            onStatus("Added to $name")
+                        }
+                    }
+                }
                 "info" -> {
                     item {
                         M3GearSection("Video information") {
@@ -595,5 +697,34 @@ internal fun GearSheet(
                 }
             }
         }
+    }
+    // 2.1.9: Delete — confirm first, then delete on IO and close
+    // the player when the file is gone.
+    if (confirmDelete) {
+        ZephDialog(
+            title = "Delete this file?",
+            text = "\"${item.name}\" will be deleted from your device. This can't be undone.",
+            confirmText = "Delete",
+            onConfirm = {
+                confirmDelete = false
+                deleteRunning = true
+                scope.launch(Dispatchers.IO) {
+                    val outcome = deleteVideoFile(context, item)
+                    withContext(Dispatchers.Main) {
+                        when (outcome) {
+                            DeleteOutcome.Deleted -> onFileDeleted()
+                            DeleteOutcome.Failed -> { deleteRunning = false; onStatus("Couldn't delete this file") }
+                            is DeleteOutcome.NeedsConsent -> runCatching {
+                                deleteConsentLauncher.launch(
+                                    IntentSenderRequest.Builder(outcome.intentSender).build()
+                                )
+                            }.onFailure { deleteRunning = false; onStatus("Couldn't delete this file") }
+                        }
+                    }
+                }
+            },
+            dismissText = "Keep",
+            onDismiss = { confirmDelete = false }
+        )
     }
 }
