@@ -249,6 +249,19 @@ private const val VLC_ATTEMPT_KEY = "vlc_attempt"
 private const val VLC_ATTEMPT_PATH_KEY = "vlc_attempt_path"
 private const val VLC_ATTEMPT_MODE_KEY = "vlc_attempt_mode"
 private const val VLC_ATTEMPT_FULL_PATH_KEY = "vlc_attempt_full_path"
+// 2.1.10 (preload test): the app-start preload's own markers,
+ // separate from the per-play attempt above. The attempt flag is
+ // set when the preload starts and cleared when it finishes; a
+ // native death mid-load leaves it set. The crashed flag is set
+ // the first time a stale attempt is seen, so the crash gate can
+ // show the preload death once (Continue clears it). The
+ // disabled flag is set at the same moment and is never cleared
+ // in this build, so a preload crash can never loop the app on
+ // open. Three flags because one flag cannot be both "show the
+ // gate once" and "never run the preload again".
+private const val PRELOAD_ATTEMPT_KEY = "preload_attempt"
+private const val PRELOAD_CRASHED_KEY = "preload_crashed"
+private const val PRELOAD_DISABLED_KEY = "preload_disabled"
 
 // ---------- 2.0.10: per-file decoding mode (review C2) ----------
 // A file that died on VLC in a hardware mode (Decode/Full) is
@@ -356,6 +369,112 @@ internal fun lastVlcAttempt(context: Context): Pair<String?, String?> {
 internal fun lastVlcAttemptPath(context: Context): String? =
     context.getSharedPreferences(VLC_GUARD_PREFS, Context.MODE_PRIVATE)
         .getString(VLC_ATTEMPT_FULL_PATH_KEY, null)
+
+/** 2.1.10 (preload test): true when a previous app-start
+ * preload never finished — the process died while the VLC
+ * libraries were loading. Read only by preloadVlcLibraries
+ * itself, to detect the crash; the gate reads
+ * hasPreloadCrashed below, never this — this flag is set
+ * again by every launch's own preload, so the gate would
+ * show on every launch if it read it. */
+internal fun hasStalePreloadAttempt(context: Context): Boolean =
+    context.getSharedPreferences(VLC_GUARD_PREFS, Context.MODE_PRIVATE)
+        .getBoolean(PRELOAD_ATTEMPT_KEY, false)
+
+/** 2.1.10: true when a preload crash was detected at the
+ * start of this launch — the gate's trigger. Set only in
+ * preloadVlcLibraries when it finds a stale attempt, and
+ * cleared by the gate's Continue. */
+internal fun hasPreloadCrashed(context: Context): Boolean =
+    context.getSharedPreferences(VLC_GUARD_PREFS, Context.MODE_PRIVATE)
+        .getBoolean(PRELOAD_CRASHED_KEY, false)
+
+/** 2.1.10: true once a preload crash has disabled the
+ * preload for good in this build, so the app can still open. */
+internal fun isPreloadDisabled(context: Context): Boolean =
+    context.getSharedPreferences(VLC_GUARD_PREFS, Context.MODE_PRIVATE)
+        .getBoolean(PRELOAD_DISABLED_KEY, false)
+
+/** 2.1.10: clear the preload attempt marker — called from
+ * the crash gate's Continue, so the gate shows the preload
+ * death once and never again. The disabled flag above is
+ * left set, so clearing the marker never re-arms a preload
+ * that already killed the process once. */
+internal fun clearPreloadAttempt(context: Context) {
+    context.getSharedPreferences(VLC_GUARD_PREFS, Context.MODE_PRIVATE)
+        .edit().putBoolean(PRELOAD_ATTEMPT_KEY, false).commit()
+}
+
+/** 2.1.10: clear the preload-crashed flag — called from
+ * the crash gate's Continue, with clearPreloadAttempt. */
+internal fun clearPreloadCrashed(context: Context) {
+    context.getSharedPreferences(VLC_GUARD_PREFS, Context.MODE_PRIVATE)
+        .edit().putBoolean(PRELOAD_CRASHED_KEY, false).commit()
+}
+
+/** 2.1.10 (preload test): load the VLC native libraries at
+ * app start, on a background thread, the way the standalone
+ * Load Test app does it — early, before the media service,
+ * the DLNA receiver or the library scan have run. Zeph is
+ * the only loader that waits until the user taps Play (main
+ * thread, late) and dies on the first load; every early
+ * loader works. Returns at once; the load runs on a thread
+ * named vlc-preload. The attempt marker is set here, on the
+ * calling thread, BEFORE the thread starts, so a death at
+ * any point after this leaves the marker set. If the process
+ * dies mid-load, the next launch disables the preload (no
+ * crash loop on open) and the trail names the step that
+ * died. If all four load, the player screen's own pre-load
+ * is a no-op and VLC should open. A Java failure is
+ * recorded and the marker cleared, so the next launch
+ * retries — only a native death leaves the marker set.
+ * Steps append to the trail (never beginAttempt): the trail
+ * may still hold a play crash the gate hasn't shown yet,
+ * and the play attempt drops the trail when it starts. */
+internal fun preloadVlcLibraries(context: Context) {
+    val app = context.applicationContext
+    if (isPreloadDisabled(app)) return
+    if (hasStalePreloadAttempt(app)) {
+        // The last preload died mid-load. Record the crash
+        // (so the gate can show it once), disable the preload
+        // (no crash loop), and leave the attempt marker set
+        // until Continue clears it.
+        app.getSharedPreferences(VLC_GUARD_PREFS, Context.MODE_PRIVATE)
+            .edit()
+            .putBoolean(PRELOAD_CRASHED_KEY, true)
+            .putBoolean(PRELOAD_DISABLED_KEY, true)
+            .commit()
+        CrashLog.step(app, "preload: skipped (last attempt crashed)")
+        return
+    }
+    app.getSharedPreferences(VLC_GUARD_PREFS, Context.MODE_PRIVATE)
+        .edit().putBoolean(PRELOAD_ATTEMPT_KEY, true).commit()
+    Thread({
+        runCatching {
+            CrashLog.step(app, "preload: starting")
+            // The Load Test loads the Compose graphics library
+            // first, then the three VLC libraries, in this
+            // order — mirror it exactly.
+            for (lib in listOf("androidx.graphics.path", "c++_shared", "vlc", "vlcjni")) {
+                runCatching { System.loadLibrary(lib) }
+                    .onSuccess { CrashLog.step(app, "preload: loaded $lib") }
+                    .onFailure { e ->
+                        CrashLog.step(app, "preload: load failed $lib: ${(e.message ?: e.toString()).take(200)}")
+                    }
+            }
+            CrashLog.step(app, "preload: done")
+            clearPreloadAttempt(app)
+        }.onFailure { e ->
+            // The per-lib loads and the steps above are each
+            // protected; the only unprotected call is the
+            // marker clear. If it ever throws, record it — or
+            // "preload: done" sits in the trail while the marker
+            // stays set, and the next launch reads that as a
+            // preload crash it never was.
+            CrashLog.step(app, "preload: failed: ${(e.message ?: e.toString()).take(200)}")
+        }
+    }, "vlc-preload").start()
+}
 
 /** Aspect modes map to VLC's scale types. Zoom is best-fit at 1.25x —
  * VLC has no crop-zoom of its own. Stretch fills (distorts);
