@@ -1556,6 +1556,7 @@ internal fun VlcPlayerScreen(
                     onPlayAsAudio = { playAsAudio = it; pokeControls() },
                     videoInfo = infoRows,
                     onClose = { panel = null },
+                    onFileDeleted = onExit,
                     focusRequester = panelFocus
                 )
             }
