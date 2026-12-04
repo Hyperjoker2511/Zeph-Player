@@ -12,6 +12,7 @@ import org.videolan.libvlc.Media
 import org.videolan.libvlc.MediaPlayer
 import org.videolan.libvlc.util.VLCVideoLayout
 import java.io.File
+import java.util.UUID
 import kotlin.math.roundToInt
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
@@ -29,6 +30,144 @@ import kotlinx.coroutines.withContext
 // is a VLC-inspired app, so the full VLC video settings must be there
 // for every video, not hidden behind an engine switch. Media3 stays
 // available through the gear's "Switch to Media3".
+
+// ---------- 2.1.11 (persistent VLC init diagnostics) ----------
+// CrashLog is a playback breadcrumb: beginAttempt() deliberately
+// wipes its trail when a play starts, so it can never show whether
+// the app-start preload loaded the libraries. This record is the
+// persistent counterpart, in its own prefs file, written with
+// commit() BEFORE each native call — so a native death leaves the
+// last completed stage intact. The crash gate reads it (see
+// MainActivity + CrashNoteScreen). A native death cannot be caught,
+// so a RUNNING record with no error IS the evidence: the process
+// died inside the named stage, on the named thread.
+internal data class VlcInitSnapshot(
+    val runId: String,
+    val status: String,
+    val stage: String,
+    val thread: String,
+    val threadId: Long,
+    val engineCreated: Boolean,
+    val error: String?,
+    val updatedAt: Long
+)
+
+internal object VlcInitDiagnostics {
+    private const val PREFS = "vlc_init_diagnostics"
+    private const val RUN_ID = "run_id"
+    private const val STATUS = "status"
+    private const val STAGE = "stage"
+    private const val THREAD = "thread"
+    private const val THREAD_ID = "thread_id"
+    private const val ENGINE_CREATED = "engine_created"
+    private const val ERROR = "error"
+    private const val UPDATED_AT = "updated_at"
+    private const val PREVIOUS_PREFIX = "previous_"
+
+    private fun prefs(context: Context) =
+        context.applicationContext.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
+
+    private fun threadName(): String = Thread.currentThread().name
+    private fun threadId(): Long = Thread.currentThread().id
+
+    /** Start a new init run. The current record is first copied to
+     * the previous_ keys, so a new preload cannot overwrite the
+     * evidence of the run that crashed (MainActivity starts a new
+     * preload before the crash gate reads the record). */
+    @Synchronized
+    fun begin(context: Context) {
+        val p = prefs(context)
+        val cur = p.getString(RUN_ID, null)
+        val edit = p.edit()
+        if (cur != null) {
+            edit.putString(PREVIOUS_PREFIX + RUN_ID, cur)
+            edit.putString(PREVIOUS_PREFIX + STATUS, p.getString(STATUS, ""))
+            edit.putString(PREVIOUS_PREFIX + STAGE, p.getString(STAGE, ""))
+            edit.putString(PREVIOUS_PREFIX + THREAD, p.getString(THREAD, ""))
+            edit.putLong(PREVIOUS_PREFIX + THREAD_ID, p.getLong(THREAD_ID, 0L))
+            edit.putBoolean(PREVIOUS_PREFIX + ENGINE_CREATED, p.getBoolean(ENGINE_CREATED, false))
+            edit.putString(PREVIOUS_PREFIX + ERROR, p.getString(ERROR, null))
+            edit.putLong(PREVIOUS_PREFIX + UPDATED_AT, p.getLong(UPDATED_AT, 0L))
+        }
+        edit.putString(RUN_ID, UUID.randomUUID().toString())
+            .putString(STATUS, "RUNNING")
+            .putString(STAGE, "started")
+            .putString(THREAD, threadName())
+            .putLong(THREAD_ID, threadId())
+            .putBoolean(ENGINE_CREATED, false)
+            .remove(ERROR)
+            .putLong(UPDATED_AT, System.currentTimeMillis())
+            .commit()
+    }
+
+    /** Record a stage, and re-assert RUNNING — so a native death
+     * during a later, non-default configuration does not leave a
+     * stale READY/FAILED status on the record. */
+    @Synchronized
+    fun step(context: Context, stage: String) {
+        prefs(context).edit()
+            .putString(STATUS, "RUNNING")
+            .putString(STAGE, stage)
+            .putString(THREAD, threadName())
+            .putLong(THREAD_ID, threadId())
+            .putLong(UPDATED_AT, System.currentTimeMillis())
+            .commit()
+    }
+
+    @Synchronized
+    fun engineCreated(context: Context) {
+        prefs(context).edit()
+            .putBoolean(ENGINE_CREATED, true)
+            .putString(STAGE, "LibVLC construction completed")
+            .putString(THREAD, threadName())
+            .putLong(THREAD_ID, threadId())
+            .putLong(UPDATED_AT, System.currentTimeMillis())
+            .commit()
+    }
+
+    /** A Java-visible failure only. A native death cannot run this
+     * — that is why step() is persisted before each native call. */
+    @Synchronized
+    fun failed(context: Context, error: Throwable) {
+        prefs(context).edit()
+            .putString(STATUS, "FAILED")
+            .putString(STAGE, "Java exception")
+            .putString(ERROR, "${error.javaClass.name}: ${error.message}")
+            .putString(THREAD, threadName())
+            .putLong(THREAD_ID, threadId())
+            .putLong(UPDATED_AT, System.currentTimeMillis())
+            .commit()
+    }
+
+    @Synchronized
+    fun ready(context: Context) {
+        prefs(context).edit()
+            .putString(STATUS, "READY")
+            .putString(STAGE, "VLC runtime ready")
+            .putString(THREAD, threadName())
+            .putLong(THREAD_ID, threadId())
+            .putLong(UPDATED_AT, System.currentTimeMillis())
+            .commit()
+    }
+
+    /** Read the current record, or the previous run's record when
+     * previous is true. Null when no run has ever been recorded. */
+    fun snapshot(context: Context, previous: Boolean = false): VlcInitSnapshot? {
+        val p = prefs(context)
+        val prefix = if (previous) PREVIOUS_PREFIX else ""
+        val runId = p.getString(prefix + RUN_ID, null) ?: return null
+        return VlcInitSnapshot(
+            runId = runId,
+            status = p.getString(prefix + STATUS, "") ?: "",
+            stage = p.getString(prefix + STAGE, "") ?: "",
+            thread = p.getString(prefix + THREAD, "") ?: "",
+            threadId = p.getLong(prefix + THREAD_ID, 0L),
+            engineCreated = p.getBoolean(prefix + ENGINE_CREATED, false),
+            error = p.getString(prefix + ERROR, null),
+            updatedAt = p.getLong(prefix + UPDATED_AT, 0L)
+        )
+    }
+}
 
 /** The engine door (2.0.0 rebuild): Auto / Media3 / VLC, Auto
  * first. Auto means "let Zeph decide" — the routing in engineFor
@@ -263,6 +402,12 @@ private const val PRELOAD_ATTEMPT_KEY = "preload_attempt"
 private const val PRELOAD_CRASHED_KEY = "preload_crashed"
 private const val PRELOAD_DISABLED_KEY = "preload_disabled"
 
+// 2.1.11: the preload runs once per process. onCreate can run
+// again in the same process (activity recreation) — without this
+// guard a second thread would warm a second LibVLC.
+@Volatile
+private var preloadStarted = false
+
 // ---------- 2.0.10: per-file decoding mode (review C2) ----------
 // A file that died on VLC in a hardware mode (Decode/Full) is
 // remembered, so the next time it is opened on VLC it uses Off
@@ -431,6 +576,39 @@ internal fun clearPreloadCrashed(context: Context) {
  * Steps append to the trail (never beginAttempt): the trail
  * may still hold a play crash the gate hasn't shown yet,
  * and the play attempt drops the trail when it starts. */
+/** The LibVLC options the app-start preload warms: the global
+ * decoding mode plus the current picture adjustments (the same
+ * "playbox_vlc" prefs the player screen reads). A file with a
+ * per-file mode or different adjustments gets its own instance
+ * on IO when the player screen asks for it. */
+internal fun defaultVlcOptions(context: Context): List<String> {
+    val p = context.applicationContext.getSharedPreferences("playbox_vlc", Context.MODE_PRIVATE)
+    return libVlcOptions(context) + adjustOptions(
+        p.getFloat("brightness", 1f),
+        p.getFloat("contrast", 1f),
+        p.getFloat("saturation", 1f)
+    )
+}
+
+/** 2.1.11: construct the default LibVLC at app start, on a
+ * background thread, the way the standalone Load Test app does
+ * it — early, before the media service, the DLNA receiver or
+ * the library scan have run. The player screen reuses that
+ * instance instead of building its own on the main thread.
+ * Every stage is recorded in VlcInitDiagnostics (persistent,
+ * commit() before each native call) as well as the CrashLog
+ * trail, so a native death leaves the last completed stage.
+ * Returns at once; the load runs on a thread named vlc-preload.
+ * The attempt marker is set here, on the calling thread, BEFORE
+ * the thread starts, so a death at any point after this leaves
+ * the marker set. If the process dies mid-load, the next launch
+ * disables the preload (no crash loop on open) and the gate
+ * names the stage that died. If the default LibVLC is built,
+ * the player screen's own load is a cache hit.
+ * A Java failure is recorded (VlcInitDiagnostics.failed) and
+ * the preload is disabled, so a library that will not load or
+ * a LibVLC that will not construct does not retry on every
+ * launch. Only a native death leaves the marker set. */
 internal fun preloadVlcLibraries(context: Context) {
     val app = context.applicationContext
     if (isPreloadDisabled(app)) return
@@ -438,7 +616,10 @@ internal fun preloadVlcLibraries(context: Context) {
         // The last preload died mid-load. Record the crash
         // (so the gate can show it once), disable the preload
         // (no crash loop), and leave the attempt marker set
-        // until Continue clears it.
+        // until Continue clears it. The VlcInitDiagnostics
+        // record is NOT touched here — it is the evidence of
+        // the run that died, and overwriting it would destroy
+        // the stage it died on.
         app.getSharedPreferences(VLC_GUARD_PREFS, Context.MODE_PRIVATE)
             .edit()
             .putBoolean(PRELOAD_CRASHED_KEY, true)
@@ -447,31 +628,49 @@ internal fun preloadVlcLibraries(context: Context) {
         CrashLog.step(app, "preload: skipped (last attempt crashed)")
         return
     }
+    if (preloadStarted) return
+    preloadStarted = true
     app.getSharedPreferences(VLC_GUARD_PREFS, Context.MODE_PRIVATE)
         .edit().putBoolean(PRELOAD_ATTEMPT_KEY, true).commit()
     Thread({
         runCatching {
+            VlcInitDiagnostics.begin(app)
+            VlcInitDiagnostics.step(app, "preload started")
             CrashLog.step(app, "preload: starting")
             // The Load Test loads the Compose graphics library
             // first, then the three VLC libraries, in this
             // order — mirror it exactly.
             for (lib in listOf("androidx.graphics.path", "c++_shared", "vlc", "vlcjni")) {
+                VlcInitDiagnostics.step(app, "load $lib")
                 runCatching { System.loadLibrary(lib) }
-                    .onSuccess { CrashLog.step(app, "preload: loaded $lib") }
+                    .onSuccess {
+                        VlcInitDiagnostics.step(app, "loaded $lib")
+                        CrashLog.step(app, "preload: loaded $lib")
+                    }
                     .onFailure { e ->
+                        VlcInitDiagnostics.step(app, "load failed $lib")
                         CrashLog.step(app, "preload: load failed $lib: ${(e.message ?: e.toString()).take(200)}")
                     }
             }
+            // 2.1.11: construct the default LibVLC here, on this
+            // thread. A native death inside it leaves the
+            // RUNNING record at "LibVLC construction started";
+            // a Java failure is caught below.
+            LibVlcCache.warm(app, defaultVlcOptions(app))
+            VlcInitDiagnostics.ready(app)
             CrashLog.step(app, "preload: done")
             clearPreloadAttempt(app)
         }.onFailure { e ->
-            // The per-lib loads and the steps above are each
-            // protected; the only unprotected call is the
-            // marker clear. If it ever throws, record it — or
-            // "preload: done" sits in the trail while the marker
-            // stays set, and the next launch reads that as a
-            // preload crash it never was.
+            // A Java failure in the preload (a library that will
+            // not load, a LibVLC that will not construct). Record
+            // it, disable automatic VLC init so it does not retry
+            // on every launch, and clear the marker — only a
+            // native death leaves the marker set.
+            VlcInitDiagnostics.failed(app, e)
+            app.getSharedPreferences(VLC_GUARD_PREFS, Context.MODE_PRIVATE)
+                .edit().putBoolean(PRELOAD_DISABLED_KEY, true).commit()
             CrashLog.step(app, "preload: failed: ${(e.message ?: e.toString()).take(200)}")
+            clearPreloadAttempt(app)
         }
     }, "vlc-preload").start()
 }
@@ -691,19 +890,49 @@ internal fun audioSessionId(context: Context): Int {
 // separate instance, and the old one is released when nothing
 // holds it. MediaPlayer stays per-engine (cheap); only the
 // LibVLC is shared.
+// 2.1.3 (VLC comparison): one LibVLC per app session, like the
+// official app's VLCInstance singleton. Before this, every play /
+// restart / mode change built a brand-new LibVLC from scratch
+// (native module loading + config parsing) — the biggest reason
+// Zeph felt slow to start next to the official app, which creates
+// its LibVLC once.
+// 2.1.11: multi-entry, reference-counted. The single-entry cache
+// could only hold ONE options list, but the options genuinely vary
+// (libVlcOptions is mode-dependent; adjustOptions is
+// picture-dependent), so a per-file mode or a brightness change
+// evicted the shared instance. Each entry keeps its own ref count;
+// the app-start (warm) entry is never released by a player screen.
 private object LibVlcCache {
-    private var cached: Pair<List<String>, LibVLC>? = null
-    private var refs = 0
+    private data class Entry(
+        val options: List<String>,
+        val instance: LibVLC,
+        var refs: Int = 0,
+        val warm: Boolean = false
+    )
+
+    private val entries = mutableListOf<Entry>()
+
+    /** The app-start instance for the default options. Created once
+     * on the preload thread; never released by a player screen, so
+     * leaving the video screen does not destroy it. */
+    @Synchronized
+    fun warm(context: Context, options: List<String>): LibVLC {
+        val existing = entries.firstOrNull { it.options == options }
+        if (existing != null) return existing.instance
+        VlcInitDiagnostics.step(context, "LibVLC construction started")
+        val created = LibVLC(context.applicationContext, options.toMutableList())
+        entries += Entry(options, created, refs = 0, warm = true)
+        VlcInitDiagnostics.engineCreated(context)
+        return created
+    }
 
     @Synchronized
     fun acquire(context: Context, options: List<String>): LibVLC {
-        val current = cached
-        if (current != null && current.first == options) {
-            refs++
-            return current.second
-        }
-        if (refs == 0) {
-            current?.second?.let { runCatching { it.release() } }
+        val existing = entries.firstOrNull { it.options == options }
+        if (existing != null) {
+            existing.refs++
+            VlcInitDiagnostics.step(context, "LibVLC cache hit")
+            return existing.instance
         }
         // 2.1.6 (B0): LibVLC's constructor MUTATES the list it is
         // given (LibVLC.java: it appends --aout and
@@ -713,20 +942,25 @@ private object LibVlcCache {
         // missed on every open, and every play paid a cold
         // libvlc_new. Pass a copy; the key stays clean and the
         // cache actually hits.
+        VlcInitDiagnostics.step(context, "LibVLC construction started")
         val created = LibVLC(context.applicationContext, options.toMutableList())
-        cached = options to created
-        refs = 1
+        entries += Entry(options, created, refs = 1, warm = false)
+        VlcInitDiagnostics.engineCreated(context)
         return created
     }
 
     @Synchronized
     fun release(lib: LibVLC) {
-        val current = cached
-        if (current != null && current.second === lib) {
-            refs = (refs - 1).coerceAtLeast(0)
-            // Keep the instance cached for the next engine with
-            // the same options — that is the whole point.
-        } else {
+        val entry = entries.firstOrNull { it.instance === lib } ?: run {
+            runCatching { lib.release() }
+            return
+        }
+        entry.refs = (entry.refs - 1).coerceAtLeast(0)
+        // The warm entry is never released — it belongs to the app
+        // session, not to any one player screen.
+        if (entry.warm) return
+        if (entry.refs == 0) {
+            entries.remove(entry)
             runCatching { lib.release() }
         }
     }
@@ -737,7 +971,15 @@ private object LibVlcCache {
  * before the callback runs — Compose state must only change there. */
 internal class VlcEngine(
     private val context: Context,
-    options: List<String> = emptyList(),
+    // 2.1.11: LibVLC is INJECTED, not built here. It is constructed
+    // at app start on the preload thread (LibVlcCache.warm) or
+    // acquired on IO by the player screen (LibVlcCache.acquire)
+    // — never on the main thread in a Compose remember, which is
+    // where the native load died. MediaPlayer is still built here,
+    // on the calling thread, and its construction is recorded
+    // separately, so a LibVLC success and a MediaPlayer failure
+    // are not confused with each other.
+    private val libVlc: LibVLC,
     // 2.1.0 (review C2, finished): the EFFECTIVE decoding mode
     // for this engine (the per-file pin when one exists, else
     // the global setting), captured at construction. play()
@@ -750,9 +992,13 @@ internal class VlcEngine(
     private val onEvent: (Int) -> Unit = {}
 ) {
     private val mainHandler = Handler(Looper.getMainLooper())
-    private val libVlc: LibVLC = LibVlcCache.acquire(context.applicationContext, options)
-    val player: MediaPlayer = MediaPlayer(libVlc).apply {
-        setEventListener { event -> mainHandler.post { onEvent(event.type) } }
+    val player: MediaPlayer = run {
+        VlcInitDiagnostics.step(context, "MediaPlayer construction started")
+        MediaPlayer(libVlc).apply {
+            setEventListener { event -> mainHandler.post { onEvent(event.type) } }
+        }.also {
+            VlcInitDiagnostics.step(context, "MediaPlayer construction completed")
+        }
     }
     // 2.1.6 (B4/B10): play() assigns the media on IO, so the
     // engine owns a scope for it; cancelled in release().
