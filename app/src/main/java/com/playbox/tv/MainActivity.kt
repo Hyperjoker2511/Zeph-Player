@@ -101,11 +101,8 @@ class MainActivity : ComponentActivity() {
         // 2.1.10 (preload test): load the VLC libraries at app
         // start — see preloadVlcLibraries in VlcEngine.kt.
         preloadVlcLibraries(this)
-        // 2.1.4: one-time repair of the pins the pre-2.1.3 crash
-        // recovery left behind (engine Media3 + hwDec Off, with no
-        // UI to remove them) — see migrateStaleHwDecPins. Runs
-        // before anything can open a file.
-        migrateStaleHwDecPins(this)
+        // 2.1.14: migrateStaleHwDecPins is gone with the automatic
+        // decoder — there are no decoder pins any more.
         handleViewIntent(intent)
         // Patch 4: the DLNA renderer starts with the app and stops
         // when it closes (unless "Keep discoverable when closed" is
@@ -514,12 +511,10 @@ private fun PlayBoxApp() {
             CrashLog.beginAttempt(context, "engine chosen: $playingEngine for ${playingItem.name}")
             // 2.0.9 (review C1): name the suspect here too — this
             // mark runs before the player screen composes.
-            // 2.1.0: record the EFFECTIVE mode (per-file pin first),
-            // not just the global setting — the crash note must name
-            // the mode the file actually opened with.
+            // 2.1.14: the decoder is automatic, so the mode is
+            // always "full" — there is no pin to read any more.
             if (playingEngine == PlayerEngine.VLC) markVlcAttempt(
-                context, playingItem.path,
-                chosenHwDec(context, playingItem.path) ?: hwDecPref(context)
+                context, playingItem.path, "full"
             )
         }
     }
@@ -633,45 +628,13 @@ private fun PlayBoxApp() {
                         // (see preloadVlcLibraries), so clearing
                         // the marker never re-arms a preload that
                         // already killed the process once.
-                        // 2.1.3: step-down ladder — a VLC death
-                        // steps the file DOWN one rung and keeps it
-                        // on VLC. Full -> Decode, Decode -> Off.
-                        // 2.1.12: there is no Media3 video player
-                        // left, so a death in Off (software) has
-                        // no further rung — the file stays on VLC
-                        // in software mode, and the gate will show
-                        // again if it dies there too. Each crash
-                        // strictly lowers the rung, so no crash
-                        // loop. Pin the dead file BEFORE clearing
-                        // the marker (2.0.10) — clearing first
-                        // re-enables VLC and the note's promise
-                        // becomes a lie.
-                        val deadPath = lastVlcAttemptPath(context)
-                        val deadMode = vlcDeath?.second
-                        if (deadPath != null) {
-                            // 2.1.11 (routing fix): the ladder's
-                            // comment says "keeps it on VLC", but
-                            // the Full/Decode rungs only stepped
-                            // the MODE — the saved ENGINE stayed
-                            // Media3, so the file actually opened
-                            // on Media3 while the gate promised
-                            // VLC. Pin the ENGINE to VLC on the
-                            // Full and Decode rungs.
-                            // 2.1.12: no Media3 video player, so
-                            // the Off rung has no fallback — the
-                            // file stays on VLC in software mode.
-                            when (deadMode) {
-                                "full" -> {
-                                    chooseHwDec(context, deadPath, "decode")
-                                    chooseEngine(context, deadPath, PlayerEngine.VLC)
-                                }
-                                "decode" -> {
-                                    chooseHwDec(context, deadPath, "off")
-                                    chooseEngine(context, deadPath, PlayerEngine.VLC)
-                                }
-                                else -> { /* already Off: no further rung */ }
-                            }
-                        }
+                        // 2.1.14: the step-down ladder (Full ->
+                        // Decode -> Off) is gone with the automatic
+                        // decoder — there is no mode to step down
+                        // any more. A file that dies on VLC just
+                        // shows the gate again if it dies again;
+                        // the preload-disable still prevents a
+                        // crash loop on open, like the VLC app.
                         clearVlcAttempt(context)
                         clearPreloadAttempt(context)
                         clearPreloadCrashed(context)
