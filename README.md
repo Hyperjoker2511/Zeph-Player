@@ -4,7 +4,7 @@
 
 A Material 3 video & music player for Android TV — local files, network shares, and DLNA. No sign-in, no ads, no Google Play Services. Built for the big screen. It works on any size TV — the layout is responsive, never hard-coded to 1920×1080.
 
-- **Package:** `com.playbox.tv` — version 2.1.15 (versionCode 56), minSdk 26, targetSdk 36
+- **Package:** `com.playbox.tv` — version 2.1.16 (versionCode 57), minSdk 26, targetSdk 36
 - **License:** MIT (see `LICENSE`)
 
 ## What it plays
@@ -67,10 +67,10 @@ Get the APK from the [Releases](../../releases) page. Pick the one for your devi
 
 | APK | For | Size |
 | --- | --- | --- |
-| `ZephPlayer-2.1.15-arm64-v8a.apk` | 64-bit ARM — most phones | ~57 MB |
-| `ZephPlayer-2.1.15-armeabi-v7a.apk` | 32-bit ARM — older phones and the Jio box | ~45 MB |
-| `ZephPlayer-2.1.15-x86_64.apk` | 64-bit Intel | ~63 MB |
-| `ZephPlayer-2.1.15-x86.apk` | 32-bit Intel | ~51 MB |
+| `ZephPlayer-2.1.16-arm64-v8a.apk` | 64-bit ARM — most phones | ~57 MB |
+| `ZephPlayer-2.1.16-armeabi-v7a.apk` | 32-bit ARM — older phones and the Jio box | ~45 MB |
+| `ZephPlayer-2.1.16-x86_64.apk` | 64-bit Intel | ~63 MB |
+| `ZephPlayer-2.1.16-x86.apk` | 32-bit Intel | ~51 MB |
 
 All splits are signed, zipaligned and 16 KB page-aligned, so one build works on both 4 KB and 16 KB page-size devices.
 
@@ -100,6 +100,6 @@ GitHub Actions also builds the signed release: unit tests run on every push, and
 
 ## Status
 
-**2.1.15** — the automatic decoder now uses hardware decoding with direct rendering off, so the ±10s skip is smooth like official VLC (2.1.14's direct-rendering-on showed half-decoded frames while catching up after a skip). The seek bar now has an unmistakable focus ring. VLC video is proven on the box (2.1.13 played a 3.1 GB 10-bit HEVC file with working skip and resume); 2.1.14 made the decoder automatic, hid the loading spinner while a video is playing, and opened videos fast on one pre-built engine.
+**2.1.16** — copied from official VLC's own code: the decoder is back to official's default (2.1.15's direct-rendering-off made the video black), the video surface is set up the way official does (videoScale), and the ±10s skip and seek bar use VLC's own fast-seek, so a skip jumps to the keyframe and plays at once instead of grinding through the catch-up frames. The seek bar now has an unmistakable focus ring. VLC video is proven on the box (2.1.13 played a 3.1 GB 10-bit HEVC file with working skip and resume); 2.1.14 made the decoder automatic, hid the loading spinner while a video is playing, and opened videos fast on one pre-built engine.
 
 Still open: HDMI audio passthrough.
