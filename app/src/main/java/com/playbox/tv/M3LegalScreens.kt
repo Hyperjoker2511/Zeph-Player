@@ -31,11 +31,11 @@ internal data class OssLibrary(val name: String, val use: String, val licence: S
 
 internal val OssLibraries = listOf(
     OssLibrary(
-        "LibVLC 3.7.7", "The second playback engine — formats Media3 cannot play, HDR tone mapping, audio/subtitle delay, deinterlace, video adjust, volume above 100%, chapters.",
+        "LibVLC 3.7.7", "The video playback engine — plays almost anything, HDR tone mapping, audio/subtitle delay, deinterlace, video adjust, volume above 100%, chapters.",
         "GNU Lesser General Public License v2.1 (LGPL 2.1) — VideoLAN"
     ),
     OssLibrary(
-        "Media3 / ExoPlayer 1.6.1", "The main playback engine, plus DASH/HLS streaming and the media session for background audio.",
+        "Media3 / ExoPlayer 1.6.1", "The music engine and the media session for background audio.",
         "Apache License 2.0 — Google"
     ),
     OssLibrary(
