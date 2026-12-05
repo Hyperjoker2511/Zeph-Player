@@ -169,11 +169,13 @@ internal object VlcInitDiagnostics {
     }
 }
 
-/** The engine door (2.0.0 rebuild): Auto / Media3 / VLC, Auto
- * first. Auto means "let Zeph decide" — the routing in engineFor
- * (HDR / unsupported / network protocols go to VLC, everything
- * else to Media3). An explicit MEDIA3 or VLC forces that engine.
- * The default-engine setting is Auto out of the box. */
+/** The engine choice: Auto / Media3 / VLC. Auto means "let Zeph
+ * decide" — the routing in engineFor (HDR / unsupported / network
+ * protocols go to VLC, everything else to Media3). An explicit
+ * MEDIA3 or VLC forces that engine.
+ * 2.1.12: this now only routes AUDIO — video is forced to VLC in
+ * MainActivity, and the engine door / default-engine setting are
+ * gone. Audio defaults to Auto (Media3) unless it needs VLC. */
 enum class PlayerEngine { AUTO, MEDIA3, VLC }
 
 // ---------- 1.4.6 Patch D (HDR) ----------
@@ -314,18 +316,6 @@ internal fun defaultEnginePref(context: Context): PlayerEngine =
         else -> PlayerEngine.AUTO
     }
 
-internal fun saveDefaultEnginePref(context: Context, engine: PlayerEngine) {
-    context.getSharedPreferences("playbox_settings", Context.MODE_PRIVATE).edit()
-        .putString(
-            "default_engine",
-            when (engine) {
-                PlayerEngine.VLC -> "vlc"
-                PlayerEngine.MEDIA3 -> "media3"
-                PlayerEngine.AUTO -> "auto"
-            }
-        ).apply()
-}
-
 /** HW decoding mode — Zeph's VLC decoding setting, the same
  * lever the VLC app has (Full / Decode / Off). 2.1.3 redefines
  * the modes from the VLC comparison and changes the default
@@ -402,6 +392,31 @@ private const val PRELOAD_ATTEMPT_KEY = "preload_attempt"
 private const val PRELOAD_CRASHED_KEY = "preload_crashed"
 private const val PRELOAD_DISABLED_KEY = "preload_disabled"
 
+// 2.1.12 (one-time): VLC is the only video engine now, so a stale
+// preload-disabled flag from the 2.1.10 crash would block EVERY
+// video play — the player skips VLC whenever the preload is off,
+// and there is no Media3 video player left to fall back to. Clear
+// the disabled / crashed / attempt flags once (flag in
+// playbox_settings), so the preload runs fresh on the first 2.1.12
+// open and VLC is actually attempted. If the preload crashes again
+// in 2.1.12, the flags are set again by the normal crash path —
+// this reset never re-arms a preload that died in THIS version.
+private fun resetPreloadDisabledOnce(context: Context) {
+    val prefs = context.getSharedPreferences("playbox_settings", Context.MODE_PRIVATE)
+    if (prefs.getBoolean("preload_reset_2112", false)) return
+    context.getSharedPreferences(VLC_GUARD_PREFS, Context.MODE_PRIVATE)
+        .edit()
+        .putBoolean(PRELOAD_DISABLED_KEY, false)
+        .putBoolean(PRELOAD_CRASHED_KEY, false)
+        .putBoolean(PRELOAD_ATTEMPT_KEY, false)
+        .commit()
+    // 2.1.12: the default-engine setting is gone (video is VLC-only),
+    // but a stale "vlc" value would still route AUDIO to VLC through
+    // engineFor — reset it to Auto so music stays on Media3.
+    prefs.edit().putString("default_engine", "auto").apply()
+    prefs.edit().putBoolean("preload_reset_2112", true).apply()
+}
+
 // 2.1.11: the preload runs once per process. onCreate can run
 // again in the same process (activity recreation) — without this
 // guard a second thread would warm a second LibVLC.
@@ -424,16 +439,6 @@ internal fun chooseHwDec(context: Context, path: String, mode: String?) {
     val edit = context.getSharedPreferences(HWDEC_PREFS, Context.MODE_PRIVATE).edit()
     if (mode == null) edit.remove(path) else edit.putString(path, mode)
     edit.apply()
-}
-
-/** 2.1.4: when the user deliberately switches a file TO VLC, a stale
- * "off" pin left by the old (pre-2.1.3) crash recovery must not keep
- * the file in software mode — the pin was the recovery's, not a
- * choice, and there was no UI to remove it. Only clears an "off"
- * pin; a "decode" pin (a real step-down) is left alone. Call only
- * from a genuine user switch to VLC, never from an open. */
-internal fun clearStaleOffPinOnVlcSwitch(context: Context, path: String) {
-    if (chosenHwDec(context, path) == "off") chooseHwDec(context, path, null)
 }
 
 /** 2.1.4 (one-time): the pre-2.1.3 crash recovery pinned a dead file
@@ -611,6 +616,11 @@ internal fun defaultVlcOptions(context: Context): List<String> {
  * launch. Only a native death leaves the marker set. */
 internal fun preloadVlcLibraries(context: Context) {
     val app = context.applicationContext
+    // 2.1.12: clear a stale disabled flag from an older crash
+    // (2.1.10) once, before the check below — otherwise VLC is
+    // never attempted and, with no Media3 video player left,
+    // nothing can play at all.
+    resetPreloadDisabledOnce(app)
     if (isPreloadDisabled(app)) return
     if (hasStalePreloadAttempt(app)) {
         // The last preload died mid-load. Record the crash
@@ -674,6 +684,74 @@ internal fun preloadVlcLibraries(context: Context) {
         }
     }, "vlc-preload").start()
 }
+
+// 2.1.12: moved here from PlayerScreen.kt (deleted with the
+// Media3 video player) — AspectMode and its helpers are shared
+// by the VLC player, the VLC gear and the unit tests, so they
+// live with vlcScaleType/vlcZoomScale now, not in a deleted file.
+/** Aspect cycles Fit / Fill / Zoom / Stretch / 16:9 / 4:3 — the
+ * design's five modes plus Zeph's Zoom (1.25× crop), kept. */
+internal enum class AspectMode { FIT, FILL, ZOOM, STRETCH, RATIO_16_9, RATIO_4_3 }
+
+internal fun nextAspect(mode: AspectMode): AspectMode = when (mode) {
+    AspectMode.FIT -> AspectMode.FILL
+    AspectMode.FILL -> AspectMode.ZOOM
+    AspectMode.ZOOM -> AspectMode.STRETCH
+    AspectMode.STRETCH -> AspectMode.RATIO_16_9
+    AspectMode.RATIO_16_9 -> AspectMode.RATIO_4_3
+    AspectMode.RATIO_4_3 -> AspectMode.FIT
+}
+
+/** The pill label for an aspect mode (the design's Aspect sheet). */
+internal fun aspectLabel(mode: AspectMode): String = when (mode) {
+    AspectMode.FIT -> "Best fit"
+    AspectMode.FILL -> "Fill screen"
+    AspectMode.ZOOM -> "Zoom 1.25×"
+    AspectMode.STRETCH -> "Stretch"
+    AspectMode.RATIO_16_9 -> "16:9"
+    AspectMode.RATIO_4_3 -> "4:3"
+}
+
+/** Fit a video into a box of boxW×boxH (letterbox). */
+private fun fitIntoBox(videoW: Int, videoH: Int, boxW: Int, boxH: Int): Pair<Int, Int> {
+    val s = minOf(boxW.toFloat() / videoW, boxH.toFloat() / videoH)
+    return (videoW * s).toInt() to (videoH * s).toInt()
+}
+
+/** The SurfaceView size for a video of videoW×videoH on a
+ * screenW×screenH screen, in each aspect mode. (unit-tested) */
+internal fun aspectSize(videoW: Int, videoH: Int, screenW: Int, screenH: Int, mode: AspectMode): Pair<Int, Int> {
+    if (videoW <= 0 || videoH <= 0 || screenW <= 0 || screenH <= 0) return screenW to screenH
+    return when (mode) {
+        AspectMode.FIT -> fitIntoBox(videoW, videoH, screenW, screenH)
+        AspectMode.FILL -> {
+            val scale = maxOf(screenW.toFloat() / videoW, screenH.toFloat() / videoH)
+            (videoW * scale).toInt() to (videoH * scale).toInt()
+        }
+        AspectMode.ZOOM -> {
+            val scale = maxOf(screenW.toFloat() / videoW, screenH.toFloat() / videoH) * 1.25f
+            (videoW * scale).toInt() to (videoH * scale).toInt()
+        }
+        // Stretch distorts the video to fill the display.
+        AspectMode.STRETCH -> screenW to screenH
+        // 16:9 / 4:3: fit the video into the largest box of that
+        // ratio that fits the screen.
+        AspectMode.RATIO_16_9 -> {
+            val boxH = (screenW * 9f / 16f).toInt()
+            if (boxH <= screenH) fitIntoBox(videoW, videoH, screenW, boxH)
+            else fitIntoBox(videoW, videoH, (screenH * 16f / 9f).toInt(), screenH)
+        }
+        AspectMode.RATIO_4_3 -> {
+            val boxH = (screenW * 3f / 4f).toInt()
+            if (boxH <= screenH) fitIntoBox(videoW, videoH, screenW, boxH)
+            else fitIntoBox(videoW, videoH, (screenH * 4f / 3f).toInt(), screenH)
+        }
+    }
+}
+
+/** "-12:34  ·  1:42:07" for the panel's time row. (unit-tested) */
+internal fun remainingLabel(durationMs: Long, positionMs: Long): String =
+    if (durationMs > 0) "-${TimeFormatter.format(durationMs - positionMs)}  ·  ${TimeFormatter.format(durationMs)}" else ""
 
 /** Aspect modes map to VLC's scale types. Zoom is best-fit at 1.25x —
  * VLC has no crop-zoom of its own. Stretch fills (distorts);
