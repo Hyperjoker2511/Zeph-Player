@@ -316,31 +316,17 @@ internal fun defaultEnginePref(context: Context): PlayerEngine =
         else -> PlayerEngine.AUTO
     }
 
-/** HW decoding mode — Zeph's VLC decoding setting, the same
- * lever the VLC app has (Full / Decode / Off). 2.1.3 redefines
- * the modes from the VLC comparison and changes the default
- * back to "full":
- * - "full": the official VLC app's DEFAULT (AUTOMATIC) — no
- *   forced options; libvlc probes avcodec with hwaccel. This
- *   is the setup that plays Avengers on the box. DEFAULT.
- * - "decode": HW decode with the standalone mediacodec_ndk
- *   module, direct rendering OFF. The step-down rung below
- *   Full — hardware speed, frames take the safe path.
- * - "off": software decoding (VLC app's SW). Slowest, but proves
- *   the cause and still seeks like VLC — seeking was never the
- *   decoder's job. The fallback if "decode" still crashes.
- * The Home chip's selected state is hwDec != "off" — it is a
- * decoder setting, NOT the engine (VLC hardware-decodes too).
- * The segmented control that changes it lands in Patch 8's
- * Settings rebuild. */
-internal fun hwDecPref(context: Context): String =
-    context.getSharedPreferences("playbox_settings", Context.MODE_PRIVATE)
-        .getString("hw_dec", "full") ?: "full"
-
-internal fun saveHwDecPref(context: Context, mode: String) {
-    context.getSharedPreferences("playbox_settings", Context.MODE_PRIVATE).edit()
-        .putString("hw_dec", mode).apply()
-}
+/** 2.1.14: the decoder is AUTOMATIC — there is no HW decoding
+ * mode any more (no Full / Decode / Off, no per-file pin, no
+ * Settings row). LibVLC always gets the official VLC app's
+ * default: no forced options, libvlc probes avcodec with
+ * hwaccel and falls back to software on its own when hardware
+ * cannot do a frame. That is the setup that plays Avengers on
+ * the box, and it is also what makes the open fast: one set of
+ * LibVLC options, so the preloaded engine is always the one
+ * every file uses — no cache miss, no cold rebuild on open.
+ * The old hw_dec pref and per-file pins are ignored (a stale
+ * value in prefs cannot change anything any more). */
 
 // ---------- 1.4.0: per-file engine choice (Details page) ----------
 // Stored like the track choices: the file keeps its player, so a
@@ -392,18 +378,18 @@ private const val PRELOAD_ATTEMPT_KEY = "preload_attempt"
 private const val PRELOAD_CRASHED_KEY = "preload_crashed"
 private const val PRELOAD_DISABLED_KEY = "preload_disabled"
 
-// 2.1.12 (one-time): VLC is the only video engine now, so a stale
+// 2.1.14 (one-time): VLC is the only video engine now, so a stale
 // preload-disabled flag from the 2.1.10 crash would block EVERY
 // video play — the player skips VLC whenever the preload is off,
 // and there is no Media3 video player left to fall back to. Clear
 // the disabled / crashed / attempt flags once (flag in
-// playbox_settings), so the preload runs fresh on the first 2.1.12
+// playbox_settings), so the preload runs fresh on the first 2.1.14
 // open and VLC is actually attempted. If the preload crashes again
-// in 2.1.12, the flags are set again by the normal crash path —
+// in 2.1.14, the flags are set again by the normal crash path —
 // this reset never re-arms a preload that died in THIS version.
 private fun resetPreloadDisabledOnce(context: Context) {
     val prefs = context.getSharedPreferences("playbox_settings", Context.MODE_PRIVATE)
-    if (prefs.getBoolean("preload_reset_2112", false)) return
+    if (prefs.getBoolean("preload_reset_2114", false)) return
     context.getSharedPreferences(VLC_GUARD_PREFS, Context.MODE_PRIVATE)
         .edit()
         .putBoolean(PRELOAD_DISABLED_KEY, false)
@@ -414,7 +400,7 @@ private fun resetPreloadDisabledOnce(context: Context) {
     // but a stale "vlc" value would still route AUDIO to VLC through
     // engineFor — reset it to Auto so music stays on Media3.
     prefs.edit().putString("default_engine", "auto").apply()
-    prefs.edit().putBoolean("preload_reset_2112", true).apply()
+    prefs.edit().putBoolean("preload_reset_2114", true).apply()
 }
 
 // 2.1.11: the preload runs once per process. onCreate can run
@@ -423,50 +409,15 @@ private fun resetPreloadDisabledOnce(context: Context) {
 @Volatile
 private var preloadStarted = false
 
-// ---------- 2.0.10: per-file decoding mode (review C2) ----------
-// A file that died on VLC in a hardware mode (Decode/Full) is
-// remembered, so the next time it is opened on VLC it uses Off
-// (software) automatically — the mode that has no MediaCodec to
-// crash on. The user can change the global mode in Settings;
-// the per-file Off only wins for the file that proved it needs
-// it. Stored like the per-file engine choice.
-private const val HWDEC_PREFS = "playbox_hwdec_choice"
+// ---------- 2.1.14: per-file decoding mode REMOVED ----------
+// The per-file decoder pin (Full / Decode / Off) is gone with
+// the automatic decoder — there is no mode to pin any more.
+// The old playbox_hwdec_choice prefs are ignored.
 
-internal fun chosenHwDec(context: Context, path: String): String? =
-    context.getSharedPreferences(HWDEC_PREFS, Context.MODE_PRIVATE).getString(path, null)
-
-internal fun chooseHwDec(context: Context, path: String, mode: String?) {
-    val edit = context.getSharedPreferences(HWDEC_PREFS, Context.MODE_PRIVATE).edit()
-    if (mode == null) edit.remove(path) else edit.putString(path, mode)
-    edit.apply()
-}
-
-/** 2.1.4 (one-time): the pre-2.1.3 crash recovery pinned a dead file
- * to engine Media3 AND hwDec "off", and there was no UI to remove
- * that pin — so a file could never reach the fixed VLC Full mode
- * again, and switching its engine to VLC still played it in
- * software mode. This migration clears the "off" pin on every file
- * whose engine pin is Media3 (the old recovery's signature), so the
- * global mode (now "full") applies when the file next plays on VLC.
- * It runs once (flag in playbox_settings) so pins the 2.1.3 ladder
- * sets later are never touched. The engine pin is left alone — the
- * file stays on Media3 until the user switches it. */
-internal fun migrateStaleHwDecPins(context: Context) {
-    val prefs = context.getSharedPreferences("playbox_settings", Context.MODE_PRIVATE)
-    if (prefs.getBoolean("hwdec_pins_migrated_214", false)) return
-    val hwdec = context.getSharedPreferences(HWDEC_PREFS, Context.MODE_PRIVATE)
-    val engine = context.getSharedPreferences(ENGINE_PREFS, Context.MODE_PRIVATE)
-    val edit = hwdec.edit()
-    var changed = false
-    hwdec.all.forEach { (path, mode) ->
-        if (mode == "off" && engine.getString(path, null) == "media3") {
-            edit.remove(path)
-            changed = true
-        }
-    }
-    if (changed) edit.apply()
-    prefs.edit().putBoolean("hwdec_pins_migrated_214", true).apply()
-}
+// ---------- 2.1.14: migrateStaleHwDecPins REMOVED ----------
+// The one-time migration that cleared stale "off" pins is gone
+// with the automatic decoder — there are no pins any more, and
+// the old ones are ignored.
 
 /** The VLC player is starting — record the attempt.
  * 1.4.0: commit(), not apply(). The marker's whole job is to
@@ -581,11 +532,11 @@ internal fun clearPreloadCrashed(context: Context) {
  * Steps append to the trail (never beginAttempt): the trail
  * may still hold a play crash the gate hasn't shown yet,
  * and the play attempt drops the trail when it starts. */
-/** The LibVLC options the app-start preload warms: the global
- * decoding mode plus the current picture adjustments (the same
- * "playbox_vlc" prefs the player screen reads). A file with a
- * per-file mode or different adjustments gets its own instance
- * on IO when the player screen asks for it. */
+/** The LibVLC options the app-start preload warms: the automatic
+ * decoder's options plus the current picture adjustments (the same
+ * "playbox_vlc" prefs the player screen reads). An instance only
+ * differs if the picture adjustments change — then the player
+ * screen builds its own instance on IO when it asks for it. */
 internal fun defaultVlcOptions(context: Context): List<String> {
     val p = context.applicationContext.getSharedPreferences("playbox_vlc", Context.MODE_PRIVATE)
     return libVlcOptions(context) + adjustOptions(
@@ -812,28 +763,17 @@ internal fun adjustOptions(brightness: Float, contrast: Float, saturation: Float
     )
 }
 
-/** LibVLC global options from the HW decoding setting. 2.0.6 —
- * the hwDec pref was stored and shown as a Home chip but NEVER
- * passed to LibVLC, so VLC ran on whatever libvlc chose by
- * default. 2.0.8 makes it a real three-mode setting (see
- * hwDecPref): "full" is the official VLC app's default (no
- * forced options — libvlc probes avcodec with hwaccel),
- * "decode" is HW with the standalone mediacodec_ndk module and
- * direct rendering OFF, "off" is software. Combined with the
- * ":codec=" media option in play(), this is the VLC fix for the
- * 10-bit crash — VLC working IS the goal, not routing to Media3.
- * "--no-mediacodec-dr": direct rendering (frames straight to the
- * surface) is the likeliest crash point — the Amlogic 10-bit
- * decoder hands back formats the surface pipeline chokes on, and
- * Media3 survives the same chip because ExoPlayer's MediaCodec
- * path is more defensive. HW still decodes; frames just stop
- * going straight to the surface.
- * 2.1.0 (review C2, finished): the mode is a PARAMETER, not a
- * fresh read of the global pref — a file with a per-file pin
- * (chosenHwDec) must build its LibVLC with the PINNED mode's
- * options. The default keeps the old behaviour for callers
- * that have no per-file mode. */
-internal fun libVlcOptions(context: Context, mode: String = hwDecPref(context)): List<String> {
+/** LibVLC global options — the official VLC 3.7.1 app's default
+ * option list (VLCOptions.kt:162-242), built the same way.
+ * 2.1.14: the decoder is AUTOMATIC — there is no HW decoding
+ * setting any more, so this function takes no mode and adds no
+ * "--avcodec-hw" force. LibVLC probes avcodec with hwaccel and
+ * falls back to software on its own, exactly like the official
+ * VLC app's default. The old three-mode setting (Full / Decode
+ * / Off) and the per-file pin are gone; the crash they were
+ * meant to work around turned out to be R8 renaming VLC's JNI
+ * methods, not the decoder. */
+internal fun libVlcOptions(context: Context): List<String> {
     // 2.1.6 (B1): the official VLC 3.7.1 app's default option
     // list (VLCOptions.kt:162-242), built the same way — the
     // values below are the defaults official passes on a TV.
@@ -874,19 +814,13 @@ internal fun libVlcOptions(context: Context, mode: String = hwDecPref(context)):
     options += "--sout-keep"
     options += "--smb-force-v1"
     options += "--preferred-resolution=-1"
-    // 2.1.3 (VLC comparison): the decoding-mode layer, on top
-    // of official's defaults. "full" adds nothing — official's
-    // AUTOMATIC forces nothing either; libvlc probes avcodec
-    // with avcodec-hw "any" (FFmpeg's mediacodec hwaccel).
-    // "decode" keeps the forced mediacodec_ndk list as the
-    // step-down rung, and "off" forces software avcodec.
-    when (mode) {
-        "off" -> options += "--avcodec-hw=none"
-        "decode" -> {
-            options += "--avcodec-hw=mediacodec"
-            options += "--no-mediacodec-dr"
-        }
-    }
+    // 2.1.14: the decoder is AUTOMATIC — there is no mode layer
+    // any more. The list above IS the official VLC app's default
+    // (no forced options); libvlc probes avcodec with
+    // avcodec-hw "any" (FFmpeg's mediacodec hwaccel) and falls
+    // back to software on its own. No "--avcodec-hw" force is
+    // ever added, so every file gets the same options and the
+    // preloaded engine is always the one the player uses.
     // 2.1.6 (B6): passthrough is NO LONGER a LibVLC option.
     // Official sets it on the player
     // (player.setAudioDigitalOutputEnabled, see VlcEngine's
@@ -1082,15 +1016,10 @@ internal class VlcEngine(
     // separately, so a LibVLC success and a MediaPlayer failure
     // are not confused with each other.
     private val libVlc: LibVLC,
-    // 2.1.0 (review C2, finished): the EFFECTIVE decoding mode
-    // for this engine (the per-file pin when one exists, else
-    // the global setting), captured at construction. play()
-    // reads THIS for its ":codec=" choice — before, play() read
-    // the global pref fresh, so a file pinned to Off still
-    // opened on MediaCodec whenever the global setting was a
-    // hardware mode. Defaults to the global pref so other
-    // construction sites keep the old behaviour.
-    private val hwDecMode: String = hwDecPref(context),
+    // 2.1.14: the decoder is AUTOMATIC — there is no mode any
+    // more, so there is no hwDecMode parameter here. play() adds
+    // no :codec: option — libvlc probes, like the official VLC
+    // app's default.
     private val onEvent: (Int) -> Unit = {}
 ) {
     private val mainHandler = Handler(Looper.getMainLooper())
@@ -1219,17 +1148,10 @@ internal class VlcEngine(
                     else -> Uri.fromFile(File(path))
                 }
                 val media = Media(libVlc, uri)
-                // 2.1.0: hwDecMode (the effective mode stored at
-                // construction), NOT a fresh hwDecPref read — see the
-                // constructor note. A per-file Off pin now really does
-                // force the software decoder for this file.
-                if (hwDecMode == "off") {
-                    media.addOption(":codec=avcodec")
-                } else if (hwDecMode == "decode") {
-                    media.addOption(":codec=mediacodec_ndk,mediacodec_jni,mediacodec,avcodec")
-                }
-                // "full": no :codec: option — libvlc probes, like the
-                // official VLC app's default.
+                // 2.1.14: the decoder is automatic — there is no
+                // mode, so no :codec: option is ever added.
+                // libvlc probes, like the official VLC app's
+                // default.
                 // 2.1.6 (B3/B9): :start-time ALWAYS, even 0 —
                 // official's PlaylistManager adds it on every play,
                 // so the first frame IS the resume point.
