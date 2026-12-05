@@ -125,7 +125,7 @@ internal object CrashLog {
  * 2.0.9 (review D5): when the VLC crash guard fired, say so in
  * plain language and name the file + decoding mode (vlcDeath) —
  * silent mode switching used to leave the owner wondering why
- * the next video played differently.
+ * the next video played differently. */
 @Composable
 internal fun CrashNoteScreen(
     note: String?,
