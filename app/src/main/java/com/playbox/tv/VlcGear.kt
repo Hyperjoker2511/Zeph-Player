@@ -107,11 +107,8 @@ internal fun VlcGearSheet(
     onSaturation: (Float) -> Unit,
     chapters: List<MediaPlayer.Chapter>,
     onChapter: (Int) -> Unit,
-    // 2.1.4: the per-file decoder pin (null = Global, follows
-    // Settings) and its change callback, so the mode can be changed
-    // from inside the player — before this, no UI could change it.
-    hwDecMode: String?,
-    onHwDecMode: (String?) -> Unit,
+    // 2.1.14: the per-file decoder pin is gone with the automatic
+    // decoder — no hwDecMode or onHwDecMode params any more.
     onEnterPip: () -> Unit,
     onLock: () -> Unit,
     onSavePlaylist: () -> Unit,
@@ -180,15 +177,8 @@ internal fun VlcGearSheet(
         }
     }
 
-    // 2.1.4: the effective decoder mode for the summary row and the
-    // Global radio sub — the per-file pin when one exists, else the
-    // Settings default.
-    val effectiveHwDec = hwDecMode ?: hwDecPref(context)
-    val hwDecLabel = when (effectiveHwDec) {
-        "full" -> "Full"
-        "decode" -> "Decode"
-        else -> "Off"
-    }
+    // 2.1.14: the decoder is automatic — no effective mode to
+    // compute any more (no per-file pin, no Settings default).
     // null = the main list; otherwise the open sub-list.
     var section by remember { mutableStateOf<String?>(null) }
     // M14 (2.0.1): Close is reachable via Up from the first row.
@@ -225,7 +215,6 @@ internal fun VlcGearSheet(
         "audio" -> "Audio track"
         "subtitles" -> "Subtitles"
         "speed" -> "Playback speed"
-        "decoder" -> "Decoder"
         "resize" -> "Resize mode"
         "sleep" -> "Sleep timer"
         "loop" -> "Loop"
@@ -291,9 +280,8 @@ internal fun VlcGearSheet(
                     item {
                         M3SettingsRow("Playback speed", speedSummary) { section = "speed" }
                     }
-                    item {
-                        M3SettingsRow("Decoder", "LibVLC · $hwDecLabel") { section = "decoder" }
-                    }
+                    // 2.1.14: the Decoder row is gone with the
+                    // automatic decoder — there is no mode to pick.
                     item {
                         M3SettingsRow("Resize mode", resizeSummary) { section = "resize" }
                     }
@@ -455,26 +443,8 @@ internal fun VlcGearSheet(
                         }
                     }
                 }
-                "decoder" -> {
-                    item {
-                        M3GearSection("Decoding for this file") {
-                            listOf(
-                                null to ("Global" to "Follows Settings — $hwDecLabel"),
-                                "full" to ("Full" to "The VLC app's default — fastest"),
-                                "decode" to ("Decode" to "Hardware, direct rendering off"),
-                                "off" to ("Off" to "Software decoding — slowest")
-                            ).forEach { (mode, labels) ->
-                                val (label, sub) = labels
-                                M3PlayerSheetRadioRow(
-                                    option = M3PlayerSheetOption("hwdec$mode", label, sub, hwDecMode == mode),
-                                    onClick = { onHwDecMode(mode) }
-                                )
-                            }
-                            Spacer(modifier = Modifier.height(8.dp))
-                            Text("Changing the decoder restarts this file in the new mode, at the saved position.", fontSize = 16.sp, color = Muted)
-                        }
-                    }
-                }
+                // 2.1.14: the "decoder" section is gone with the
+                // automatic decoder — there is no mode to pick.
                 "resize" -> {
                     item {
                         M3GearSection("Aspect") {
