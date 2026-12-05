@@ -135,6 +135,12 @@ internal fun VlcPlayerScreen(
     // words, instead of leaving the UI pretending forever.
     var seekWatchTarget by remember { mutableStateOf<Long?>(null) }
     var seekWatchSinceMs by remember { mutableStateOf(0L) }
+    // 2.1.16 (M1): whether the armed watch is a fast-seek.
+    // A fast-seek lands on the keyframe BEFORE the target and
+    // plays forward in real time, so the stall check must not
+    // alarm just because the player is still seconds from the
+    // target 4s after the seek.
+    var seekWatchFast by remember { mutableStateOf(false) }
     var speed by remember { mutableStateOf(startSpeed ?: settings.getFloat("default_speed", 1f)) }
     var status by remember { mutableStateOf("") }
     var panel by remember { mutableStateOf<String?>(null) }
@@ -338,6 +344,7 @@ internal fun VlcPlayerScreen(
                     // 2.1.0: the stall watch starts when the resume
                     // jump is actually applied (see the poll).
                     seekWatchTarget = pendingSeekMs
+                    seekWatchFast = false
                     seekWatchSinceMs = System.currentTimeMillis()
                     pendingSeekMs = 0L
                 }
@@ -390,13 +397,13 @@ internal fun VlcPlayerScreen(
     // covers construction, attach and play, and engine recreations
     // (brightness / contrast / saturation). It is a plain boolean
     // write, idempotent, so marking on every recreation is safe.
-    // 2.1.15: the decoder is AUTOMATIC — there is no mode any
-    // more, so hwDecMode is always "decode" (HW decode,
-    // direct rendering off — the old "decode" mode, now the
-    // automatic default). No per-file pin, no Settings row, no
-    // gear section — the engine is built once and reused for
-    // every file, which is also what makes the open fast.
-    val hwDecMode = "decode"
+    // 2.1.16: the decoder is AUTOMATIC — there is no mode any
+    // more, so hwDecMode is always "full" (the official VLC
+    // app's default, copied from the current VLCOptions.kt).
+    // No per-file pin, no Settings row, no gear section — the
+    // engine is built once and reused for every file, which is
+    // also what makes the open fast.
+    val hwDecMode = "full"
     // 2.1.11: the engine is NO LONGER built synchronously in a
     // remember on the main thread — that is where the native load
     // died (2.1.7/2.1.8/2.1.9/2.1.10: "vlc: libs loading" present,
@@ -427,7 +434,7 @@ internal fun VlcPlayerScreen(
         engineState.value = null
         engineLoading = true
         // 2.0.9 (review C1): name the suspect — the file and the
-        // mode ("decode", always, now the decoder is automatic) go
+        // mode ("full", always, now the decoder is automatic) go
         // into the guard marker with the attempt.
         markVlcAttempt(context, item.path, hwDecMode)
         // 2.1.11: if the preload was disabled by crash protection,
@@ -441,8 +448,8 @@ internal fun VlcPlayerScreen(
         // 2.1.0 (review C2, finished): hwDecMode is recorded
         // for the crash-attempt marker only — it no longer goes
         // into the engine or decides play()'s ":codec:" choice;
-        // the automatic decoder's options and codec list are
-        // fixed in libVlcOptions() and play().
+        // the automatic decoder's options are fixed in
+        // libVlcOptions() and play() adds no :codec:.
         val libVlc: LibVLC? = runCatching {
             withContext(Dispatchers.IO) { LibVlcCache.acquire(context, options) }
         }.getOrNull()
@@ -777,9 +784,24 @@ internal fun VlcPlayerScreen(
                 if (watch != null && t >= 0) {
                     if (kotlin.math.abs(t - watch) < 2000L) {
                         seekWatchTarget = null
+                        seekWatchFast = false
+                    } else if (seekWatchFast && isPlaying && t <= watch && watch - t < 30000L) {
+                        // 2.1.16 (M1): a fast-seek lands on the
+                        // keyframe BEFORE the target and plays
+                        // forward in real time — the player is on
+                        // its way to the target, not stalled. This
+                        // file's keyframes are 10–30s apart, so
+                        // at the 4s check the player is still
+                        // seconds from the target. Clear the watch
+                        // without alarming; a real stall (not
+                        // playing, or nowhere near the target)
+                        // still alarms below.
+                        seekWatchTarget = null
+                        seekWatchFast = false
                     } else if (isPlaying && now - seekWatchSinceMs > 4000L) {
                         status = "Couldn't jump there — this file may not support skipping"
                         seekWatchTarget = null
+                        seekWatchFast = false
                         pendingSeekTarget = null
                         seekSettleUntilMs = 0L
                         if (pendingSeekMs == watch) { pendingSeekMs = 0L; pendingSeekTries = 0 }
@@ -802,6 +824,7 @@ internal fun VlcPlayerScreen(
                         // the Playing event) arms the stall watch too.
                         if (seekWatchTarget != pendingSeekMs) {
                             seekWatchTarget = pendingSeekMs
+                            seekWatchFast = false
                             seekWatchSinceMs = now
                         }
                     } else {
@@ -864,6 +887,18 @@ internal fun VlcPlayerScreen(
         // job still coalesces rapid presses to the latest target
         // (the previous job is cancelled), and the settle windows
         // below still guard the poll.
+        // 2.1.16 (copy official VLC): fast-seek. The two-arg
+        // setTime(time, fast) is the same call official VLC's
+        // PlaybackService uses (player.setTime(time, shouldFast),
+        // with an "always fast seek" setting of its own). fast
+        // jumps to the nearest keyframe and plays from there at
+        // once, instead of decoding forward through the
+        // catch-up frames — that decode-forward is what made
+        // 2.1.14's skip lag, stick and go washed out. The
+        // landing is on the keyframe (a few seconds before the
+        // exact target), the way official VLC's fast-seek lands.
+        // Resume/start-time seeks below stay precise (the
+        // single-arg setTime) — only user skips use fast-seek.
         val base = pendingSeekTarget ?: positionMs
         val target = SeekHelper.clampSeek(base, delta, durationMs)
         pendingSeekTarget = target
@@ -871,9 +906,20 @@ internal fun VlcPlayerScreen(
         seekSettleUntilMs = System.currentTimeMillis() + 1400L
         pendingSeekJob?.cancel()
         pendingSeekJob = seekScope.launch {
-            runCatching { engine?.player?.setTime(target) }
+            // 2.1.16 (N1): setTime returns the time it actually
+            // seeked to (the keyframe for a fast-seek) — use it
+            // for positionMs, so the progress bar doesn't jump
+            // back from the optimistic target when the poll
+            // corrects it. Only trust a landing within 30s
+            // before the target; anything else falls back to
+            // the target.
+            val landed = runCatching { engine?.player?.setTime(target, true) }.getOrNull()
+            if (landed != null && landed >= 0L && landed <= target && target - landed <= 30000L) {
+                positionMs = landed
+            }
             // 2.1.0: the seek is really issued now — watch it.
             seekWatchTarget = target
+            seekWatchFast = true
             seekWatchSinceMs = System.currentTimeMillis()
             pendingSeekTarget = null
             // 2.0.4 (seek fix): give the player a second to actually move
@@ -1117,8 +1163,10 @@ internal fun VlcPlayerScreen(
                 ?: if (vlcResolution.isNotBlank()) "$vlcResolution  •  ${containerOf(item)}" else containerOf(item),
             resBadge = videoMeta?.resolution?.substringBefore(" ") ?: vlcResolution,
             codecBadge = videoMeta?.videoCodec ?: "",
-            // 2.1.14: the decoder is automatic and hardware decoding
-            // is always on, so the HW badge always shows.
+            // 2.1.14: the decoder is automatic and hardware
+            // decoding is the default, so the HW badge always
+            // shows. (libvlc can fall back to software, but for
+            // this box/file HW decode is what runs.)
             showHwBadge = true,
             visible = controlsVisible,
             modifier = Modifier.align(Alignment.TopCenter)
@@ -1171,8 +1219,12 @@ internal fun VlcPlayerScreen(
             engineLabel = "VLC",
             onSeekTo = { ms ->
                 val t = SeekHelper.clampSeek(positionMs, ms - positionMs, durationMs)
-                runCatching { engine.player.setTime(t) }
-                positionMs = t
+                // 2.1.16: fast-seek, as in seekBy — the seek bar
+                // drag jumps to the keyframe and plays at once.
+                // setTime returns the landing time (N1) — use it
+                // for positionMs when it is a plausible keyframe.
+                val landed = runCatching { engine.player.setTime(t, true) }.getOrNull()
+                positionMs = if (landed != null && landed >= 0L && landed <= t && t - landed <= 30000L) landed else t
                 // 2.1.0 (audit N1): arm the settle window like
                 // seekBy does — a scrub seek that doesn't is
                 // overwritten by the 500ms poll with the
@@ -1180,6 +1232,7 @@ internal fun VlcPlayerScreen(
                 seekSettleUntilMs = System.currentTimeMillis() + 1000L
                 // 2.1.0: watch the scrub seek for the stall check.
                 seekWatchTarget = t
+                seekWatchFast = true
                 seekWatchSinceMs = System.currentTimeMillis()
                 pokeControls()
             },
@@ -1409,13 +1462,18 @@ internal fun VlcPlayerScreen(
                     },
                     onSeekTo = { ms ->
                         val t = SeekHelper.clampSeek(positionMs, ms - positionMs, durationMs)
-                        runCatching { engine.player.setTime(t) }
-                        positionMs = t
+                        // 2.1.16: fast-seek, as in seekBy — the seek bar
+                        // drag jumps to the keyframe and plays at once.
+                        // setTime returns the landing time (N1) — use it
+                        // for positionMs when it is a plausible keyframe.
+                        val landed = runCatching { engine.player.setTime(t, true) }.getOrNull()
+                        positionMs = if (landed != null && landed >= 0L && landed <= t && t - landed <= 30000L) landed else t
                         // 2.1.0 (audit N1): settle window, as in the
                         // dock's onSeekTo above.
                         seekSettleUntilMs = System.currentTimeMillis() + 1000L
                         // 2.1.0: watch the scrub seek for the stall check.
                         seekWatchTarget = t
+                        seekWatchFast = true
                         seekWatchSinceMs = System.currentTimeMillis()
                         pokeControls()
                     },
