@@ -88,7 +88,7 @@ import java.util.Locale
 // The design, copied 100 percent — this REPLACES the 1.9.1 bento Home
 // (no top bar, no search bar, no filter chips, no "Your videos" grid):
 //   - Header: time-based greeting + "Pick up where you left off", and
-//     on the right a "Hardware decoding" chip + a clock pill.
+//     on the right a clock pill.
 //   - Hero: 212dp, rotating every 9s through the top 3 resume items
 //     (by progress), poster full-bleed with scrims, CONTINUE
 //     WATCHING overline, title, meta, progress + "X left", Resume
@@ -99,10 +99,8 @@ import java.util.Locale
 //   - New in your library: unwatched videos, newest first.
 //   - Recently played: audio grouped by folder as "albums".
 // Honest mappings (the design is a streaming mock; Zeph is local):
-//   - "Hardware decoding" is the real HW-decode setting (Off /
-//     Decode / Full, default Full) — a decoder setting, NOT the
-//     engine (VLC hardware-decodes too); tap opens Settings, where
-//     Patch 8 adds the segmented control. It shows on every width:
+//   - 2.1.14: the "Hardware decoding" chip is gone — the decoder
+//     is automatic, so there is no setting to show here.
 //     on a phone it sits in a second row under the greeting.
 //   - "112 GB free" is the real free space on this device (StatFs);
 //     "3 servers found" is the real saved SMB+FTP server count.
@@ -189,7 +187,8 @@ internal fun M3HomeScreen(
     val serverCount = remember {
         SmbNetwork.servers(context).size + FtpNetwork.servers(context).size
     }
-    val hwDecoding = remember { hwDecPref(context) != "off" }
+    // 2.1.14: the "Hardware decoding" chip is gone with the
+    // automatic decoder — there is no mode to show or pick.
     val newVideos = videos.filter { (resume[storageKeyFor(it.path)] ?: 0L) <= 0L }
         .sortedByDescending { it.dateAddedSec }
     // Albums: Zeph's audio list is flat — group by parent folder, the
@@ -212,11 +211,11 @@ internal fun M3HomeScreen(
         LazyColumn(
             modifier = Modifier.fillMaxSize().padding(horizontal = hPad)
         ) {
-            // Header: greeting + clock pill + HW chip. The design
-            // has them in one row (greeting left, chip + clock
-            // right); on a narrow phone the chip + clock drop to a
-            // second row under the greeting. Greeting rises at 0ms,
-            // the chip + clock at 80ms (the design's delays).
+            // Header: greeting + clock pill. The design has them
+            // in one row (greeting left, clock right); on a narrow
+            // phone the clock drops to a second row under the
+            // greeting. Greeting rises at 0ms, the clock at 80ms
+            // (the design's delays).
             item {
                 Spacer(modifier = Modifier.height(topPad))
                 if (wide) {
@@ -242,13 +241,6 @@ internal fun M3HomeScreen(
                             horizontalArrangement = Arrangement.spacedBy(8.dp),
                             verticalAlignment = Alignment.CenterVertically
                         ) {
-                            // 2.1.0 (UI batch): the photo shows this
-                            // as plain text with a check — no chip box.
-                            ZephTextChip(
-                                label = "Hardware decoding",
-                                selected = hwDecoding,
-                                onClick = onSettings
-                            )
                             Box(
                                 modifier = Modifier
                                     .clip(CircleShape)
@@ -293,11 +285,6 @@ internal fun M3HomeScreen(
                             horizontalArrangement = Arrangement.spacedBy(8.dp),
                             verticalAlignment = Alignment.CenterVertically
                         ) {
-                            ZephTextChip(
-                                label = "Hardware decoding",
-                                selected = hwDecoding,
-                                onClick = onSettings
-                            )
                             Box(
                                 modifier = Modifier
                                     .clip(CircleShape)
