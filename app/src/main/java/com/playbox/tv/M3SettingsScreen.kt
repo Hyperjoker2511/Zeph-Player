@@ -631,7 +631,6 @@ private fun VideoPanel() {
     val context = LocalContext.current
     val prefs = remember { context.getSharedPreferences("playbox_settings", Context.MODE_PRIVATE) }
     var hwDec by remember { mutableStateOf(hwDecPref(context)) }
-    var defaultEngine by remember { mutableStateOf(defaultEnginePref(context)) }
     var resumeOn by remember { mutableStateOf(isResumeOn(context)) }
     var afr by remember { mutableStateOf(isAfrOn(context)) }
     var skip by remember { mutableStateOf(prefs.getInt("skip_seconds", 10)) }
@@ -648,8 +647,9 @@ private fun VideoPanel() {
 
     LazyColumn(modifier = Modifier.fillMaxSize()) {
         item {
-            // HW decoding and the default engine are SEPARATE controls
-            // — the decoder is a choice INSIDE an engine, not the door.
+            // 2.1.12: the default-engine control is gone — video is
+            // VLC-only now, so there is no engine to choose. The
+            // decoder below is a choice INSIDE VLC, not a door.
             SegmentedRow(
                 title = "Hardware decoding",
                 desc = "Use the TV's video chip for smooth 4K playback",
@@ -666,27 +666,6 @@ private fun VideoPanel() {
                         else -> "full"
                     }
                     saveHwDecPref(context, hwDec)
-                }
-            )
-            Spacer(modifier = Modifier.height(20.dp))
-        }
-        item {
-            SegmentedRow(
-                title = "Default player",
-                desc = "Auto is the default: Zeph picks the engine per file — Media3 for the common formats, VLC for HDR, FTP/SFTP files and formats Media3 cannot play. Any file can be given its own player on its Details page.",
-                options = listOf("Auto", "Media3", "VLC"),
-                selected = when (defaultEngine) {
-                    PlayerEngine.AUTO -> "Auto"
-                    PlayerEngine.MEDIA3 -> "Media3"
-                    PlayerEngine.VLC -> "VLC"
-                },
-                onSelect = {
-                    defaultEngine = when (it) {
-                        "Media3" -> PlayerEngine.MEDIA3
-                        "VLC" -> PlayerEngine.VLC
-                        else -> PlayerEngine.AUTO
-                    }
-                    saveDefaultEnginePref(context, defaultEngine)
                 }
             )
             Spacer(modifier = Modifier.height(20.dp))
