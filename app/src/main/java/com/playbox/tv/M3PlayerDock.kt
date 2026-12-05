@@ -577,6 +577,13 @@ internal fun M3VideoSlider(
                 // is seek → gear → play/pause, all reachable.
                 .focusProperties { up = gearFocus }
                 .focusable(interactionSource = interaction)
+                // 2.1.15: the seek bar's focus was invisible —
+                // the only sign was a small time bubble above
+                // it. Give it the same unmistakable ring as the
+                // other controls (zephFocus: 6dp bright ring +
+                // state-layer fill), with no scale — a
+                // full-width bar must not grow.
+                .zephFocus(interaction, focusScale = 1f, cornerRadius = 12.dp)
                 .onPreviewKeyEvent { event ->
                     if (event.type != KeyEventType.KeyDown) return@onPreviewKeyEvent false
                     when (event.key) {
