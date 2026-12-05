@@ -390,12 +390,13 @@ internal fun VlcPlayerScreen(
     // covers construction, attach and play, and engine recreations
     // (brightness / contrast / saturation). It is a plain boolean
     // write, idempotent, so marking on every recreation is safe.
-    // 2.1.14: the decoder is AUTOMATIC — there is no mode any
-    // more, so hwDecMode is always "full" (the official VLC
-    // app's default). No per-file pin, no Settings row, no gear
-    // section — the engine is built once and reused for every
-    // file, which is also what makes the open fast.
-    val hwDecMode = "full"
+    // 2.1.15: the decoder is AUTOMATIC — there is no mode any
+    // more, so hwDecMode is always "decode" (HW decode,
+    // direct rendering off — the old "decode" mode, now the
+    // automatic default). No per-file pin, no Settings row, no
+    // gear section — the engine is built once and reused for
+    // every file, which is also what makes the open fast.
+    val hwDecMode = "decode"
     // 2.1.11: the engine is NO LONGER built synchronously in a
     // remember on the main thread — that is where the native load
     // died (2.1.7/2.1.8/2.1.9/2.1.10: "vlc: libs loading" present,
@@ -426,7 +427,7 @@ internal fun VlcPlayerScreen(
         engineState.value = null
         engineLoading = true
         // 2.0.9 (review C1): name the suspect — the file and the
-        // mode ("full", always, now the decoder is automatic) go
+        // mode ("decode", always, now the decoder is automatic) go
         // into the guard marker with the attempt.
         markVlcAttempt(context, item.path, hwDecMode)
         // 2.1.11: if the preload was disabled by crash protection,
@@ -437,9 +438,11 @@ internal fun VlcPlayerScreen(
             return@LaunchedEffect
         }
         val options = libVlcOptions(context) + adjustOptions(brightness, contrast, saturation)
-        // 2.1.0 (review C2, finished): hwDecMode goes INTO the
-        // engine — the LibVLC options are built from it and the
-        // engine stores it for play()'s ":codec=" choice.
+        // 2.1.0 (review C2, finished): hwDecMode is recorded
+        // for the crash-attempt marker only — it no longer goes
+        // into the engine or decides play()'s ":codec:" choice;
+        // the automatic decoder's options and codec list are
+        // fixed in libVlcOptions() and play().
         val libVlc: LibVLC? = runCatching {
             withContext(Dispatchers.IO) { LibVlcCache.acquire(context, options) }
         }.getOrNull()
