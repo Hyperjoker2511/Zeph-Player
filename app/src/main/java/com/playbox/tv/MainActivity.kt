@@ -363,11 +363,12 @@ private fun PlayBoxApp() {
     // opening another file goes back to the default engine.
     var engineOverride by remember { mutableStateOf<Pair<String, PlayerEngine>?>(null) }
     // 1.4.5 Patch B: the path an automatic engine fallback already
-    // fired for. A fallback runs once per file — Media3 failing
-    // switches to VLC, VLC failing switches to Media3, but neither
-    // fires twice for the same file, so the two engines cannot
-    // ping-pong on a file neither can play. A new file resets it
-    // (the path differs), and a manual gear switch is unaffected.
+    // fired for. A fallback runs once per file — audio failing on
+    // Media3 switches to VLC, but it never fires twice for the same
+    // file, so the engines cannot ping-pong on a file neither can
+    // play. A new file resets it (the path differs).
+    // 2.1.12: video has no fallback any more (VLC-only), so this
+    // guard now only covers the audio → VLC fallback.
     var fallbackDoneFor by remember { mutableStateOf<String?>(null) }
     // 1.4.2 (Nova, now official): the whole-app design — Nova (from
     // scratch, the default) or Qwen (the kept option). Kept in state
@@ -486,14 +487,22 @@ private fun PlayBoxApp() {
     val playingHdrKnown = playingItem == null || playingItem.path.contains("://") ||
         hdrProbe?.first == playingItem.path
     val playingHdr = hdrProbe?.takeIf { it.first == playingItem?.path }?.second ?: false
-    val playingEngine = if (playingItem != null) engineFor(
-        playingItem,
-        engineOverride?.takeIf { it.first == playingItem.path }?.second
-            ?: chosenEngine(context, playingItem.path),
-        playingVlcAvailable,
-        defaultEnginePref(context),
-        hdr = playingHdr
-    ) else PlayerEngine.MEDIA3
+    // 2.1.12: video is VLC-only — Media3 is the music engine now,
+    // not a video fallback. A video item always plays on VLC,
+    // whatever the old engine rules say. Audio still goes through
+    // engineFor, so music stays on Media3 (Now Playing) unless it
+    // needs VLC.
+    val playingEngine = if (playingItem != null) {
+        if (playingItem.isVideo) PlayerEngine.VLC
+        else engineFor(
+            playingItem,
+            engineOverride?.takeIf { it.first == playingItem.path }?.second
+                ?: chosenEngine(context, playingItem.path),
+            playingVlcAvailable,
+            defaultEnginePref(context),
+            hdr = playingHdr
+        )
+    } else PlayerEngine.MEDIA3
     // 1.4.0 (crash fix): the breadcrumb and the VLC attempt marker
     // are written here — before any player screen composes and the
     // engine is created.
@@ -579,11 +588,9 @@ private fun PlayBoxApp() {
             // playing (the same last-item pattern — keep showing the
             // item it was playing), not read a null.
             var lastPlayingItem by remember { mutableStateOf<VideoItem?>(null) }
-            var lastPlayingEngine by remember { mutableStateOf(PlayerEngine.MEDIA3) }
             LaunchedEffect(playingItem, playingEngine) {
                 if (playingItem != null) {
                     lastPlayingItem = playingItem
-                    lastPlayingEngine = playingEngine
                 }
             }
             AnimatedContent(
@@ -628,16 +635,17 @@ private fun PlayBoxApp() {
                         // already killed the process once.
                         // 2.1.3: step-down ladder — a VLC death
                         // steps the file DOWN one rung and keeps it
-                        // on VLC; only a death in Off (software)
-                        // routes to Media3. Full -> Decode,
-                        // Decode -> Off, Off -> Media3. Each crash
+                        // on VLC. Full -> Decode, Decode -> Off.
+                        // 2.1.12: there is no Media3 video player
+                        // left, so a death in Off (software) has
+                        // no further rung — the file stays on VLC
+                        // in software mode, and the gate will show
+                        // again if it dies there too. Each crash
                         // strictly lowers the rung, so no crash
-                        // loop, and the file stays on the engine
-                        // that skips best in the strongest mode
-                        // that survives. Pin the dead file BEFORE
-                        // clearing the marker (2.0.10) — clearing
-                        // first re-enables VLC and the note's
-                        // promise becomes a lie.
+                        // loop. Pin the dead file BEFORE clearing
+                        // the marker (2.0.10) — clearing first
+                        // re-enables VLC and the note's promise
+                        // becomes a lie.
                         val deadPath = lastVlcAttemptPath(context)
                         val deadMode = vlcDeath?.second
                         if (deadPath != null) {
@@ -648,8 +656,10 @@ private fun PlayBoxApp() {
                             // Media3, so the file actually opened
                             // on Media3 while the gate promised
                             // VLC. Pin the ENGINE to VLC on the
-                            // Full and Decode rungs; only a death
-                            // in Off (software) routes to Media3.
+                            // Full and Decode rungs.
+                            // 2.1.12: no Media3 video player, so
+                            // the Off rung has no fallback — the
+                            // file stays on VLC in software mode.
                             when (deadMode) {
                                 "full" -> {
                                     chooseHwDec(context, deadPath, "decode")
@@ -659,7 +669,7 @@ private fun PlayBoxApp() {
                                     chooseHwDec(context, deadPath, "off")
                                     chooseEngine(context, deadPath, PlayerEngine.VLC)
                                 }
-                                else -> chooseEngine(context, deadPath, PlayerEngine.MEDIA3)
+                                else -> { /* already Off: no further rung */ }
                             }
                         }
                         clearVlcAttempt(context)
@@ -719,9 +729,10 @@ private fun PlayBoxApp() {
                     }
                     AppScreen.Player -> {
                 val item = playingItem ?: lastPlayingItem
-                val engine = if (playingItem != null) playingEngine else lastPlayingEngine
                 if (item != null) {
-                if (engine == PlayerEngine.VLC) {
+                    // 2.1.12: VLC is the only video engine — the
+                    // Media3 video player is gone, so there is no
+                    // engine branch here any more.
                     VlcPlayerScreen(
                         item = item,
                         queue = playList.ifEmpty { all },
@@ -729,71 +740,12 @@ private fun PlayBoxApp() {
                         startSpeed = playStartSpeed,
                         onExit = { playing = null; playFromStart = false; playStartSpeed = null },
                         onPlayNext = { next -> playing = next; playFromStart = false; playStartSpeed = null },
-                        onSwitchEngine = { engineOverride = item.path to PlayerEngine.MEDIA3 },
                         onEnterPip = enterPip,
-                        // v5: the dock's engine door — Auto clears the
-                        // override (the default + format rules decide),
-                        // Media3 / VLC switch to that engine now.
-                        onEngineDoor = { eng ->
-                            engineOverride = if (eng == null) null else item.path to eng
-                        },
-                        // Patch 1.3.1: the VLC engine could not start —
-                        // open the same file on Media3 instead of crashing.
-                        // 1.4.5 Patch B: guarded — fires once per file,
-                        // so it cannot loop back to Media3 after a
-                        // Media3→VLC fallback for the same file.
-                        onEngineFailed = {
-                            if (fallbackDoneFor != item.path) {
-                                fallbackDoneFor = item.path
-                                engineOverride = item.path to PlayerEngine.MEDIA3
-                            }
-                        },
                         // 1.9.1 (P11): "See all" in the dock's Up Next
                         // exits the player and opens the Library.
                         onSeeAllUpNext = { playing = null; tab = Tab.Video },
                         onPlayingChange = { playerIsPlaying = it }
                     )
-                } else {
-                    PlayerScreen(
-                        item = item,
-                        queue = playList.ifEmpty { all },
-                        fromStart = playFromStart,
-                        startSpeed = playStartSpeed,
-                        onExit = { playing = null; playFromStart = false; playStartSpeed = null },
-                        onPlayNext = { next -> playing = next; playFromStart = false; playStartSpeed = null },
-                        // 2.1.4: a genuine switch TO VLC clears a stale
-                        // "off" pin (the old crash recovery's) so the
-                        // file plays in the global mode (Full) instead
-                        // of software. The dock door below does the
-                        // same when it picks VLC.
-                        onSwitchEngine = {
-                            clearStaleOffPinOnVlcSwitch(context, item.path)
-                            engineOverride = item.path to PlayerEngine.VLC
-                        },
-                        onEnterPip = enterPip,
-                        // v5: the dock's engine door — Auto clears the
-                        // override (the default + format rules decide),
-                        // Media3 / VLC switch to that engine now.
-                        onEngineDoor = { eng ->
-                            if (eng == PlayerEngine.VLC) clearStaleOffPinOnVlcSwitch(context, item.path)
-                            engineOverride = if (eng == null) null else item.path to eng
-                        },
-                        // 1.4.5 Patch B: Media3 failed to play this
-                        // file — retry it on LibVLC instead of
-                        // showing an error. Guarded to once per file,
-                        // so the two engines cannot ping-pong.
-                        onEngineFailed = {
-                            if (fallbackDoneFor != item.path) {
-                                fallbackDoneFor = item.path
-                                engineOverride = item.path to PlayerEngine.VLC
-                            }
-                        },
-                        // 1.9.1 (P11): "See all" in the dock's Up Next
-                        // exits the player and opens the Library.
-                        onSeeAllUpNext = { playing = null; tab = Tab.Video },
-                        onPlayingChange = { playerIsPlaying = it }
-                    )
-                }
                 }
                     }
                     AppScreen.Privacy -> {
