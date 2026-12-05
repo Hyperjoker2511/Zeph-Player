@@ -534,7 +534,7 @@ internal fun M3NowPlayingScreen(
             override fun onPlayerError(error: PlaybackException) {
                 status = "Can't play this file (${error.errorCodeName})"
                 // Media3 cannot decode this file — retry it on LibVLC
-                // (the video player), once per item, like PlayerScreen.
+                // (the video player), once per item.
                 if (!fallbackFired) {
                     fallbackFired = true
                     onEngineFailed()
