@@ -630,7 +630,6 @@ private fun TonalPreviewStrips() {
 private fun VideoPanel() {
     val context = LocalContext.current
     val prefs = remember { context.getSharedPreferences("playbox_settings", Context.MODE_PRIVATE) }
-    var hwDec by remember { mutableStateOf(hwDecPref(context)) }
     var resumeOn by remember { mutableStateOf(isResumeOn(context)) }
     var afr by remember { mutableStateOf(isAfrOn(context)) }
     var skip by remember { mutableStateOf(prefs.getInt("skip_seconds", 10)) }
@@ -648,26 +647,9 @@ private fun VideoPanel() {
     LazyColumn(modifier = Modifier.fillMaxSize()) {
         item {
             // 2.1.12: the default-engine control is gone — video is
-            // VLC-only now, so there is no engine to choose. The
-            // decoder below is a choice INSIDE VLC, not a door.
-            SegmentedRow(
-                title = "Hardware decoding",
-                desc = "Use the TV's video chip for smooth 4K playback",
-                options = listOf("Off", "Decode", "Full"),
-                selected = when (hwDec) {
-                    "off" -> "Off"
-                    "decode" -> "Decode"
-                    else -> "Full"
-                },
-                onSelect = {
-                    hwDec = when (it) {
-                        "Off" -> "off"
-                        "Decode" -> "decode"
-                        else -> "full"
-                    }
-                    saveHwDecPref(context, hwDec)
-                }
-            )
+            // VLC-only now, so there is no engine to choose.
+            // 2.1.14: the Hardware decoding control is gone too —
+            // the decoder is automatic (see VlcEngine.kt).
             Spacer(modifier = Modifier.height(20.dp))
         }
         item {
