@@ -650,6 +650,16 @@ internal fun preloadVlcLibraries(context: Context) {
             // The Load Test loads the Compose graphics library
             // first, then the three VLC libraries, in this
             // order — mirror it exactly.
+            // 2.1.13: remember which libraries failed. LibVLC
+            // construction needs all four (above all vlcjni,
+            // whose JNI methods are the LibVLC binding) — in
+            // 2.1.12 vlcjni failed with JNI_ERR and the preload
+            // went ahead and constructed LibVLC anyway, which
+            // killed the process natively. A failed library
+            // must stop the preload here, so the failure is
+            // recorded and Play shows the error screen instead
+            // of the app dying on open.
+            val failedLibs = mutableListOf<String>()
             for (lib in listOf("androidx.graphics.path", "c++_shared", "vlc", "vlcjni")) {
                 VlcInitDiagnostics.step(app, "load $lib")
                 runCatching { System.loadLibrary(lib) }
@@ -658,9 +668,13 @@ internal fun preloadVlcLibraries(context: Context) {
                         CrashLog.step(app, "preload: loaded $lib")
                     }
                     .onFailure { e ->
+                        failedLibs += lib
                         VlcInitDiagnostics.step(app, "load failed $lib")
                         CrashLog.step(app, "preload: load failed $lib: ${(e.message ?: e.toString()).take(200)}")
                     }
+            }
+            if (failedLibs.isNotEmpty()) {
+                throw IllegalStateException("VLC library failed to load: ${failedLibs.joinToString()}")
             }
             // 2.1.11: construct the default LibVLC here, on this
             // thread. A native death inside it leaves the
@@ -676,9 +690,18 @@ internal fun preloadVlcLibraries(context: Context) {
             // it, disable automatic VLC init so it does not retry
             // on every launch, and clear the marker — only a
             // native death leaves the marker set.
+            // 2.1.13: also set the crashed flag, so the crash
+            // gate shows once on the next launch with the
+            // diagnostics evidence. Without it, a library-load
+            // failure is invisible at open — the user only finds
+            // out by pressing Play. The gate's Continue already
+            // clears this flag, so it shows exactly once.
             VlcInitDiagnostics.failed(app, e)
             app.getSharedPreferences(VLC_GUARD_PREFS, Context.MODE_PRIVATE)
-                .edit().putBoolean(PRELOAD_DISABLED_KEY, true).commit()
+                .edit()
+                .putBoolean(PRELOAD_CRASHED_KEY, true)
+                .putBoolean(PRELOAD_DISABLED_KEY, true)
+                .commit()
             CrashLog.step(app, "preload: failed: ${(e.message ?: e.toString()).take(200)}")
             clearPreloadAttempt(app)
         }
