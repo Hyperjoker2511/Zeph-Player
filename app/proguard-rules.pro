@@ -2,8 +2,11 @@
 #
 # The old file kept everything (our code + all of media3, compose,
 # lifecycle and documentfile), which effectively switched R8 off while
-# isMinifyEnabled was true. Those libraries ship their own consumer
-# ProGuard rules, so no blanket -keep lines are needed here.
+# isMinifyEnabled was true. Most libraries ship their own consumer
+# ProGuard rules, so no blanket -keep lines are needed for them.
+# The exception is libvlc-all: it ships NO consumer rules, so the
+# VLC keep below must live here (2.1.13 — R8 renamed VLC's
+# JNI-called methods and VLC could not start at all).
 #
 # Our own code is all referenced directly — no reflection, no JNI — so
 # nothing in com.playbox.tv needs an explicit keep either.
@@ -18,3 +21,16 @@
 # to look for a binding and no-ops without one — R8 still treats the
 # missing class as an error, so silence that one warning.
 -dontwarn org.slf4j.**
+
+# 2.1.13: KEEP VLC's Java classes AND their methods. libvlcjni.so's
+# JNI_OnLoad looks up org.videolan.libvlc methods by exact name and
+# signature (GetMethodID/GetStaticMethodID for createStatsFromNative,
+# createVideoTrackFromNative, dispatchEventFromNative, nativeNew,
+# etc.), and the JVM links the native methods by name too
+# (Java_org_videolan_libvlc_*). R8 renamed those methods to single
+# letters in 2.1.12, so JNI_OnLoad got NULL and returned JNI_ERR —
+# VLC could never start. The libvlc-all AAR ships NO consumer
+# ProGuard rules (verified: no proguard.txt in the AAR), so this
+# keep must live here. The Load Test app already keeps the same
+# classes, which is why it worked while Zeph did not.
+-keep class org.videolan.libvlc.** { *; }
