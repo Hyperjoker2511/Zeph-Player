@@ -4,21 +4,20 @@
 
 A Material 3 video & music player for Android TV — local files, network shares, and DLNA. No sign-in, no ads, no Google Play Services. Built for the big screen. It works on any size TV — the layout is responsive, never hard-coded to 1920×1080.
 
-- **Package:** `com.playbox.tv` — version 2.0.0 (versionCode 30), minSdk 26, targetSdk 36
+- **Package:** `com.playbox.tv` — version 2.1.14 (versionCode 55), minSdk 26, targetSdk 36
 - **License:** MIT (see `LICENSE`)
 
 ## What it plays
 
 - **Local files:** videos and music on the device, USB drives and folders you add.
 - **Network:** SMB / NAS servers, FTP and SFTP, NFS shares, and stream links (HTTP, HTTPS, HLS, DASH, RTSP, RTMP).
-- **Formats:** MP4, MKV, AVI, MOV, WMV, FLV, WebM, VOB, RM/RMVB, DIVX, M2V, OGV, F4V and more. Formats Media3 cannot play route to LibVLC automatically.
+- **Formats:** MP4, MKV, AVI, MOV, WMV, FLV, WebM, VOB, RM/RMVB, DIVX, M2V, OGV, F4V and more — including 10-bit HEVC and HDR.
 
-## Two engines, your choice
+## One engine for video, one for music
 
-- **Media3 / ExoPlayer** is the default — fast and stable.
-- **LibVLC** handles the advanced side: FTP/SFTP, RTSP/RTMP, NFS, HDR tone mapping, and formats Media3 cannot play.
-- **Auto** (the default) picks the right engine per file. You can also pick the engine per file on the Details page, in the player, or as the default in Settings.
-- **HDR:** HDR10, Dolby Vision and HLG files go to LibVLC for tone mapping — they look washed out on Media3.
+- **LibVLC** plays all video. The decoder is automatic — LibVLC uses the TV's hardware decoder by default and falls back to software on its own, exactly like the official VLC app. There is no decoder setting to pick, per file or in Settings.
+- **Media3 / ExoPlayer** plays music.
+- **HDR:** HDR10, Dolby Vision and HLG files play on LibVLC with tone mapping.
 
 ## The app
 
@@ -68,10 +67,10 @@ Get the APK from the [Releases](../../releases) page. Pick the one for your devi
 
 | APK | For | Size |
 | --- | --- | --- |
-| `app-arm64-v8a-release.apk` | 64-bit ARM — most phones | ~57 MB |
-| `app-armeabi-v7a-release.apk` | 32-bit ARM — older phones | ~41 MB |
-| `app-x86_64-release.apk` | 64-bit Intel | ~63 MB |
-| `app-x86-release.apk` | 32-bit Intel | ~51 MB |
+| `ZephPlayer-2.1.14-arm64-v8a.apk` | 64-bit ARM — most phones | ~57 MB |
+| `ZephPlayer-2.1.14-armeabi-v7a.apk` | 32-bit ARM — older phones and the Jio box | ~45 MB |
+| `ZephPlayer-2.1.14-x86_64.apk` | 64-bit Intel | ~63 MB |
+| `ZephPlayer-2.1.14-x86.apk` | 32-bit Intel | ~51 MB |
 
 All splits are signed, zipaligned and 16 KB page-aligned, so one build works on both 4 KB and 16 KB page-size devices.
 
@@ -101,6 +100,6 @@ GitHub Actions also builds the signed release: unit tests run on every push, and
 
 ## Status
 
-**2.0.0 (in progress)** — a full Material 3 rebuild of the app, one patch at a time with a CI test after each. Done so far: the shell (compact rail, Roboto Flex, M3 motion), Home, Video + Audio, Browse, Playlists + Now Playing, and Search. Still to come in 2.0.0: the Player and Settings.
+**2.1.14** — VLC video is proven on the box (2.1.13 played a 3.1 GB 10-bit HEVC file with working skip and resume). 2.1.14 makes the decoder automatic, hides the loading spinner while a video is playing, and opens videos fast on one pre-built engine. The poster zooms on focus and the Play button springs.
 
 Still open: HDMI audio passthrough.
