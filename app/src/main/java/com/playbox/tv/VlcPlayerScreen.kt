@@ -390,22 +390,12 @@ internal fun VlcPlayerScreen(
     // covers construction, attach and play, and engine recreations
     // (brightness / contrast / saturation). It is a plain boolean
     // write, idempotent, so marking on every recreation is safe.
-    // 2.0.9 (review A6): the DR option is a LibVLC *construction*
-    // option, so a decoding-mode change only reaches a NEW engine.
-    // The mode is a remember key alongside restartNonce — change
-    // it in Settings and return to a live player screen, and the
-    // engine is rebuilt with the new mode instead of silently
-    // keeping the old one.
-    // 2.1.3 (step-down ladder): a file that died on VLC steps
-    // DOWN one rung automatically (Full -> Decode -> Off ->
-    // Media3) — the per-file mode wins over the global setting,
-    // so the crash cannot repeat in the same mode. Files without
-    // a per-file mode use the global setting as before.
-    // 2.1.4: state, not a plain read — the gear's Decoder section can
-    // change the per-file mode, and the engine (remembered on this
-    // value) rebuilds in the new mode. Keyed on the item so a new
-    // file re-reads its own pin.
-    var hwDecMode by remember(item) { mutableStateOf(chosenHwDec(context, item.path) ?: hwDecPref(context)) }
+    // 2.1.14: the decoder is AUTOMATIC — there is no mode any
+    // more, so hwDecMode is always "full" (the official VLC
+    // app's default). No per-file pin, no Settings row, no gear
+    // section — the engine is built once and reused for every
+    // file, which is also what makes the open fast.
+    val hwDecMode = "full"
     // 2.1.11: the engine is NO LONGER built synchronously in a
     // remember on the main thread — that is where the native load
     // died (2.1.7/2.1.8/2.1.9/2.1.10: "vlc: libs loading" present,
@@ -436,7 +426,8 @@ internal fun VlcPlayerScreen(
         engineState.value = null
         engineLoading = true
         // 2.0.9 (review C1): name the suspect — the file and the
-        // decoding mode go into the guard marker with the attempt.
+        // mode ("full", always, now the decoder is automatic) go
+        // into the guard marker with the attempt.
         markVlcAttempt(context, item.path, hwDecMode)
         // 2.1.11: if the preload was disabled by crash protection,
         // do not construct VLC at all — the error state below
@@ -445,7 +436,7 @@ internal fun VlcPlayerScreen(
             engineLoading = false
             return@LaunchedEffect
         }
-        val options = libVlcOptions(context, hwDecMode) + adjustOptions(brightness, contrast, saturation)
+        val options = libVlcOptions(context) + adjustOptions(brightness, contrast, saturation)
         // 2.1.0 (review C2, finished): hwDecMode goes INTO the
         // engine — the LibVLC options are built from it and the
         // engine stores it for play()'s ":codec=" choice.
@@ -461,7 +452,7 @@ internal fun VlcPlayerScreen(
         // diagnostics name "MediaPlayer construction started",
         // not LibVLC.
         val built = runCatching {
-            VlcEngine(context, libVlc, hwDecMode) { eventType ->
+            VlcEngine(context, libVlc) { eventType ->
                 latestOnEvent.value(eventType)
             }
         }.getOrNull()
@@ -1123,7 +1114,9 @@ internal fun VlcPlayerScreen(
                 ?: if (vlcResolution.isNotBlank()) "$vlcResolution  •  ${containerOf(item)}" else containerOf(item),
             resBadge = videoMeta?.resolution?.substringBefore(" ") ?: vlcResolution,
             codecBadge = videoMeta?.videoCodec ?: "",
-            showHwBadge = hwDecMode != "off",
+            // 2.1.14: the decoder is automatic and hardware decoding
+            // is always on, so the HW badge always shows.
+            showHwBadge = true,
             visible = controlsVisible,
             modifier = Modifier.align(Alignment.TopCenter)
                 .padding(start = 24.dp, end = 24.dp, top = 20.dp),
@@ -1226,7 +1219,12 @@ internal fun VlcPlayerScreen(
         // indicator — centred, the app's existing ZephLoading,
         // shown while libVLC opens or buffers and gone the
         // moment Playing fires (see the event handler).
-        if (buffering && !ended) {
+        // 2.1.14: only while the video is NOT actually playing.
+        // VLC keeps sending Buffering events while it works
+        // through a heavy file even after Playing, so the old
+        // condition left the spinner up over a playing video —
+        // the VLC app shows no loading icon while playing.
+        if (buffering && !isPlaying && !ended) {
             ZephLoading(modifier = Modifier.align(Alignment.Center))
         }
 
@@ -1361,7 +1359,6 @@ internal fun VlcPlayerScreen(
                                     "Video" -> Icons.Filled.Movie
                                     "Audio" -> Icons.Filled.GraphicEq
                                     "File" -> Icons.Filled.Storage
-                                    "Decoder" -> Icons.Filled.Memory
                                     else -> Icons.Filled.Info
                                 },
                                 overline = label,
@@ -1513,22 +1510,9 @@ internal fun VlcPlayerScreen(
                         runCatching { engine.player.setChapter(index) }
                         pokeControls()
                     },
-                    // 2.1.4: the per-file decoder mode, changeable from
-                    // the gear. A change rebuilds the engine (new
-                    // LibVLC options) — the file restarts in the new
-                    // mode and resumes where it was.
-                    hwDecMode = chosenHwDec(context, item.path),
-                    onHwDecMode = { mode ->
-                        chooseHwDec(context, item.path, mode)
-                        hwDecMode = mode ?: hwDecPref(context)
-                        status = when (mode) {
-                            null -> "Decoder: following Settings (${hwDecPref(context)})"
-                            "full" -> "Decoder: Full — the VLC app's default"
-                            "decode" -> "Decoder: Decode — hardware, direct rendering off"
-                            else -> "Decoder: Off — software"
-                        }
-                        pokeControls()
-                    },
+                    // 2.1.14: the per-file decoder mode is gone
+                    // with the automatic decoder — no hwDecMode
+                    // or onHwDecMode params any more.
                     onEnterPip = onEnterPip,
                     // Patch 1.3.1: Lock, Save Playlist, Play as audio,
                     // Video information.
