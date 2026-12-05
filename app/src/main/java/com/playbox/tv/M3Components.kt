@@ -682,43 +682,9 @@ internal fun ZephSectionTitle(
 // control) is gone — video is VLC-only now, so there is no
 // engine to choose. The decoder-mode door below stays.
 
-/** 2.1.4: the per-file VLC decoding door — a segmented control
- * for the decoder mode. Global (null) means
- * no per-file pin: the file follows the Settings default. Full /
- * Decode / Off pin the mode for this file only. */
-@OptIn(ExperimentalMaterial3Api::class)
-@Composable
-internal fun M3HwDecDoor(
-    choice: String?,
-    onChoice: (String?) -> Unit,
-    modifier: Modifier = Modifier
-) {
-    SingleChoiceSegmentedButtonRow(modifier = modifier) {
-        val options = listOf(
-            "Global" to null,
-            "Full" to "full",
-            "Decode" to "decode",
-            "Off" to "off"
-        )
-        options.forEachIndexed { index, (label, mode) ->
-            SegmentedButton(
-                selected = choice == mode,
-                onClick = { onChoice(mode) },
-                shape = SegmentedButtonDefaults.itemShape(index = index, count = options.size),
-                icon = {
-                    if (choice == mode) {
-                        Icon(
-                            Icons.Filled.Check, contentDescription = null,
-                            modifier = Modifier.size(18.dp)
-                        )
-                    }
-                }
-            ) {
-                Text(label, style = MaterialTheme.typography.labelLarge)
-            }
-        }
-    }
-}
+// ---------- 2.1.14: M3HwDecDoor REMOVED ----------
+// The segmented Full / Decode / Off / Global control is gone
+// with the automatic decoder — there is no mode to pick.
 
 /** The shared TV top bar (S12): 52dp primaryContainer logo tile +
  * screen name 26sp semibold + clock pill. Every TV screen draws
