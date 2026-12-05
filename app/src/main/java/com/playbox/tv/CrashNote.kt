@@ -124,8 +124,8 @@ internal object CrashLog {
  * Shown once per crash; Continue clears the records.
  * 2.0.9 (review D5): when the VLC crash guard fired, say so in
  * plain language and name the file + decoding mode (vlcDeath) —
- * silent engine switching used to leave the owner wondering why
- * the next video opened in Media3. */
+ * silent mode switching used to leave the owner wondering why
+ * the next video played differently.
 @Composable
 internal fun CrashNoteScreen(
     note: String?,
@@ -170,7 +170,7 @@ internal fun CrashNoteScreen(
                     when (vlcDeath.second) {
                         "full" -> append(", so this one will open on VLC in Decode mode instead — change it back anytime.")
                         "decode" -> append(", so this one will open on VLC in software mode instead — change it back anytime.")
-                        else -> append(", so this one opened in Media3 instead — change it back anytime.")
+                        else -> append(", so this one stays on VLC in software mode — change it back anytime.")
                     }
                 },
                 fontSize = 20.sp, color = White
@@ -182,7 +182,8 @@ internal fun CrashNoteScreen(
             Spacer(modifier = Modifier.height(16.dp))
             Text(
                 "VLC's libraries died while loading at app start, so the preload is off. " +
-                    "Tapping Play will still try VLC the old way — if that crashes too, it falls back to Media3.",
+                    "Tapping Play will show an error — VLC cannot start while the preload is off. " +
+                    "Clear the app's data to try again.",
                 fontSize = 20.sp, color = White
             )
         }
