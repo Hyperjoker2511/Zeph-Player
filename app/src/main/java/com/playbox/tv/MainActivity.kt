@@ -511,10 +511,10 @@ private fun PlayBoxApp() {
             CrashLog.beginAttempt(context, "engine chosen: $playingEngine for ${playingItem.name}")
             // 2.0.9 (review C1): name the suspect here too — this
             // mark runs before the player screen composes.
-            // 2.1.14: the decoder is automatic, so the mode is
-            // always "full" — there is no pin to read any more.
+            // 2.1.15: the decoder is automatic, so the mode is
+            // always "decode" — there is no pin to read any more.
             if (playingEngine == PlayerEngine.VLC) markVlcAttempt(
-                context, playingItem.path, "full"
+                context, playingItem.path, "decode"
             )
         }
     }
