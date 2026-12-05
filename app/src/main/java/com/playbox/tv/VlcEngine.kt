@@ -378,18 +378,18 @@ private const val PRELOAD_ATTEMPT_KEY = "preload_attempt"
 private const val PRELOAD_CRASHED_KEY = "preload_crashed"
 private const val PRELOAD_DISABLED_KEY = "preload_disabled"
 
-// 2.1.14 (one-time): VLC is the only video engine now, so a stale
+// 2.1.15 (one-time): VLC is the only video engine now, so a stale
 // preload-disabled flag from the 2.1.10 crash would block EVERY
 // video play — the player skips VLC whenever the preload is off,
 // and there is no Media3 video player left to fall back to. Clear
 // the disabled / crashed / attempt flags once (flag in
-// playbox_settings), so the preload runs fresh on the first 2.1.14
+// playbox_settings), so the preload runs fresh on the first 2.1.15
 // open and VLC is actually attempted. If the preload crashes again
-// in 2.1.14, the flags are set again by the normal crash path —
+// in 2.1.15, the flags are set again by the normal crash path —
 // this reset never re-arms a preload that died in THIS version.
 private fun resetPreloadDisabledOnce(context: Context) {
     val prefs = context.getSharedPreferences("playbox_settings", Context.MODE_PRIVATE)
-    if (prefs.getBoolean("preload_reset_2114", false)) return
+    if (prefs.getBoolean("preload_reset_2115", false)) return
     context.getSharedPreferences(VLC_GUARD_PREFS, Context.MODE_PRIVATE)
         .edit()
         .putBoolean(PRELOAD_DISABLED_KEY, false)
@@ -400,7 +400,7 @@ private fun resetPreloadDisabledOnce(context: Context) {
     // but a stale "vlc" value would still route AUDIO to VLC through
     // engineFor — reset it to Auto so music stays on Media3.
     prefs.edit().putString("default_engine", "auto").apply()
-    prefs.edit().putBoolean("preload_reset_2114", true).apply()
+    prefs.edit().putBoolean("preload_reset_2115", true).apply()
 }
 
 // 2.1.11: the preload runs once per process. onCreate can run
@@ -533,10 +533,11 @@ internal fun clearPreloadCrashed(context: Context) {
  * may still hold a play crash the gate hasn't shown yet,
  * and the play attempt drops the trail when it starts. */
 /** The LibVLC options the app-start preload warms: the automatic
- * decoder's options plus the current picture adjustments (the same
- * "playbox_vlc" prefs the player screen reads). An instance only
- * differs if the picture adjustments change — then the player
- * screen builds its own instance on IO when it asks for it. */
+ * decoder's options (HW decode, direct rendering off) plus the
+ * current picture adjustments (the same "playbox_vlc" prefs the
+ * player screen reads). An instance only differs if the picture
+ * adjustments change — then the player screen builds its own
+ * instance on IO when it asks for it. */
 internal fun defaultVlcOptions(context: Context): List<String> {
     val p = context.applicationContext.getSharedPreferences("playbox_vlc", Context.MODE_PRIVATE)
     return libVlcOptions(context) + adjustOptions(
@@ -764,15 +765,19 @@ internal fun adjustOptions(brightness: Float, contrast: Float, saturation: Float
 }
 
 /** LibVLC global options — the official VLC 3.7.1 app's default
- * option list (VLCOptions.kt:162-242), built the same way.
- * 2.1.14: the decoder is AUTOMATIC — there is no HW decoding
- * setting any more, so this function takes no mode and adds no
- * "--avcodec-hw" force. LibVLC probes avcodec with hwaccel and
- * falls back to software on its own, exactly like the official
- * VLC app's default. The old three-mode setting (Full / Decode
- * / Off) and the per-file pin are gone; the crash they were
- * meant to work around turned out to be R8 renaming VLC's JNI
- * methods, not the decoder. */
+ * option list (VLCOptions.kt:162-242), built the same way, plus
+ * the automatic decoder's forced options.
+ * 2.1.15: the decoder is AUTOMATIC — there is no HW decoding
+ * setting any more, so this function takes no mode. The automatic
+ * default is the old "decode" mode (HW decode, direct rendering
+ * OFF): it adds "--avcodec-hw=mediacodec" and
+ * "--no-mediacodec-dr", and play() adds the fixed decode-mode
+ * ":codec:" list. 2.1.14's automatic was official's default (DR
+ * on); the box test proved DR on shows half-decoded frames
+ * during seek catch-up on this Amlogic 10-bit decoder. The old
+ * three-mode setting (Full / Decode / Off) and the per-file pin
+ * are gone; the crash they were meant to work around turned out
+ * to be R8 renaming VLC's JNI methods, not the decoder. */
 internal fun libVlcOptions(context: Context): List<String> {
     // 2.1.6 (B1): the official VLC 3.7.1 app's default option
     // list (VLCOptions.kt:162-242), built the same way — the
@@ -814,13 +819,22 @@ internal fun libVlcOptions(context: Context): List<String> {
     options += "--sout-keep"
     options += "--smb-force-v1"
     options += "--preferred-resolution=-1"
-    // 2.1.14: the decoder is AUTOMATIC — there is no mode layer
-    // any more. The list above IS the official VLC app's default
-    // (no forced options); libvlc probes avcodec with
-    // avcodec-hw "any" (FFmpeg's mediacodec hwaccel) and falls
-    // back to software on its own. No "--avcodec-hw" force is
-    // ever added, so every file gets the same options and the
-    // preloaded engine is always the one the player uses.
+    // 2.1.15: the decoder is AUTOMATIC — there is no mode
+    // layer and no user-facing option. The automatic default
+    // is the old "decode" mode (HW decode, direct rendering
+    // OFF), not official's default. 2.1.14's automatic was
+    // official's default (DR on); the box test proved DR on
+    // shows half-decoded frames during seek catch-up on this
+    // Amlogic 10-bit decoder — the ±10s skip lagged, stuck,
+    // went washed out and landed 10–30s before the target.
+    // With DR off the HW decoder still decodes, but frames go
+    // through VLC's own video output, which drops the messy
+    // catch-up frames instead of showing them — the way the
+    // old "decode" mode skipped smoothly. Every file gets the
+    // same options, so the preloaded engine is always the one
+    // the player uses.
+    options += "--avcodec-hw=mediacodec"
+    options += "--no-mediacodec-dr"
     // 2.1.6 (B6): passthrough is NO LONGER a LibVLC option.
     // Official sets it on the player
     // (player.setAudioDigitalOutputEnabled, see VlcEngine's
@@ -1016,10 +1030,10 @@ internal class VlcEngine(
     // separately, so a LibVLC success and a MediaPlayer failure
     // are not confused with each other.
     private val libVlc: LibVLC,
-    // 2.1.14: the decoder is AUTOMATIC — there is no mode any
+    // 2.1.15: the decoder is AUTOMATIC — there is no mode any
     // more, so there is no hwDecMode parameter here. play() adds
-    // no :codec: option — libvlc probes, like the official VLC
-    // app's default.
+    // the fixed decode-mode :codec: list (mediacodec decoders
+    // first, avcodec as the fallback).
     private val onEvent: (Int) -> Unit = {}
 ) {
     private val mainHandler = Handler(Looper.getMainLooper())
@@ -1148,10 +1162,10 @@ internal class VlcEngine(
                     else -> Uri.fromFile(File(path))
                 }
                 val media = Media(libVlc, uri)
-                // 2.1.14: the decoder is automatic — there is no
-                // mode, so no :codec: option is ever added.
-                // libvlc probes, like the official VLC app's
-                // default.
+                // 2.1.15: the codec list for the automatic
+                // decoder (the old "decode" list) — mediacodec
+                // decoders first, avcodec as the fallback.
+                media.addOption(":codec=mediacodec_ndk,mediacodec_jni,mediacodec,avcodec")
                 // 2.1.6 (B3/B9): :start-time ALWAYS, even 0 —
                 // official's PlaylistManager adds it on every play,
                 // so the first frame IS the resume point.
