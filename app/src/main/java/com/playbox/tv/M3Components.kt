@@ -678,54 +678,12 @@ internal fun ZephSectionTitle(
     }
 }
 
-/** The engine door — Auto / Media3 / VLC as a real M3
- * SegmentedButton. Auto is FIRST: Media3 leads, VLC steps in on
- * its own for network shares and formats Media3 can't play.
- * Shared by Details and the player dock, so the door is the same
- * control in both places. `choice` null = Auto. */
-@OptIn(ExperimentalMaterial3Api::class)
-@Composable
-internal fun M3EngineDoor(
-    choice: PlayerEngine?,
-    onChoice: (PlayerEngine?) -> Unit,
-    modifier: Modifier = Modifier
-) {
-    SingleChoiceSegmentedButtonRow(modifier = modifier) {
-        val options = listOf(
-            "Auto" to null,
-            "Media3" to PlayerEngine.MEDIA3,
-            "VLC" to PlayerEngine.VLC
-        )
-        options.forEachIndexed { index, (label, engine) ->
-            SegmentedButton(
-                selected = choice == engine,
-                onClick = { onChoice(engine) },
-                shape = SegmentedButtonDefaults.itemShape(index = index, count = options.size),
-                icon = {
-                    when {
-                        engine == PlayerEngine.MEDIA3 || engine == PlayerEngine.VLC -> {
-                            Icon(
-                                Icons.Filled.PlayCircle, contentDescription = null,
-                                modifier = Modifier.size(18.dp)
-                            )
-                        }
-                        choice == engine -> {
-                            Icon(
-                                Icons.Filled.Check, contentDescription = null,
-                                modifier = Modifier.size(18.dp)
-                            )
-                        }
-                    }
-                }
-            ) {
-                Text(label, style = MaterialTheme.typography.labelLarge)
-            }
-        }
-    }
-}
+// 2.1.12: M3EngineDoor (the Auto / Media3 / VLC segmented
+// control) is gone — video is VLC-only now, so there is no
+// engine to choose. The decoder-mode door below stays.
 
-/** 2.1.4: the per-file VLC decoding door — the same segmented
- * shape as M3EngineDoor, for the decoder mode. Global (null) means
+/** 2.1.4: the per-file VLC decoding door — a segmented control
+ * for the decoder mode. Global (null) means
  * no per-file pin: the file follows the Settings default. Full /
  * Decode / Off pin the mode for this file only. */
 @OptIn(ExperimentalMaterial3Api::class)
