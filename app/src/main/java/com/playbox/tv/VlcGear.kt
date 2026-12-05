@@ -43,16 +43,15 @@ import kotlinx.coroutines.withContext
 import org.videolan.libvlc.MediaPlayer
 
 // ---------- Patch 7 (LibVLC gear sheet) ----------
-// Same four tabs as the Media3 gear, but with the features only
-// LibVLC can do: subtitle delay, audio delay, volume to 200%, VLC
-// equalizer presets, deinterlace, brightness / contrast /
-// saturation and chapters. Playback / bookmarks / sleep / A–B are
-// the same as the Media3 gear.
+// The VLC gear, with the features only LibVLC can do: subtitle
+// delay, audio delay, volume to 200%, VLC equalizer presets,
+// deinterlace, brightness / contrast / saturation and chapters.
+// Playback / bookmarks / sleep / A–B are the same shared rows.
 //
-// 2.1.2: rebuilt as the same single vertical list of M3 ListItem
-// rows as the Media3 gear (see PlayerGear.kt) — no tabs, D-pad
-// Up/Down + OK, Back steps sub-list -> settings list -> panel
-// closed, and every close lands focus on the Play button. The
+// 2.1.2: rebuilt as a single vertical list of M3 ListItem rows —
+// no tabs, D-pad Up/Down + OK, Back steps sub-list -> settings
+// list -> panel closed, and every close lands focus on the Play
+// button. The
 // Audio row opens every audio track in the file as M3 radio rows
 // (LibVLC names the tracks, so multi-language files show their
 // languages); selecting one switches audio immediately.
@@ -108,7 +107,6 @@ internal fun VlcGearSheet(
     onSaturation: (Float) -> Unit,
     chapters: List<MediaPlayer.Chapter>,
     onChapter: (Int) -> Unit,
-    onSwitchEngine: () -> Unit,
     // 2.1.4: the per-file decoder pin (null = Global, follows
     // Settings) and its change callback, so the mode can be changed
     // from inside the player — before this, no UI could change it.
@@ -458,13 +456,6 @@ internal fun VlcGearSheet(
                     }
                 }
                 "decoder" -> {
-                    item {
-                        M3GearSection("Engine") {
-                            M3GearButton("Switch to Media3") { onSwitchEngine() }
-                            Spacer(modifier = Modifier.height(8.dp))
-                            Text("Media3 is the lighter engine — use it when this file plays fine on it.", fontSize = 16.sp, color = Muted)
-                        }
-                    }
                     item {
                         M3GearSection("Decoding for this file") {
                             listOf(
