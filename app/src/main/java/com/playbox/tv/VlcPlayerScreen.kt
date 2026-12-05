@@ -94,13 +94,12 @@ internal fun VlcPlayerScreen(
     startSpeed: Float? = null,
     onExit: () -> Unit,
     onPlayNext: (VideoItem) -> Unit,
-    onSwitchEngine: (Long) -> Unit,
     onEnterPip: () -> Unit,
-    // Patch 1.3.1: called when the LibVLC engine cannot be created at
-    // all — MainActivity then opens the same file on Media3 instead of
-    // crashing.
-    onEngineFailed: () -> Unit = {},
-    onEngineDoor: ((PlayerEngine?) -> Unit)? = null,
+    // 2.1.12: VLC is the only video engine — there is no Media3
+    // player to switch to or fall back to any more, so the engine
+    // switch, the engine door and the engine-failed callback are
+    // gone. A LibVLC that cannot start shows the error state at
+    // the bottom of this screen instead.
     onSeeAllUpNext: () -> Unit = {},
     // 2.0.0 (fix pass): reports the playing state up to
     // MainActivity, so the Audio screen's EqBars show the real
@@ -149,8 +148,6 @@ internal fun VlcPlayerScreen(
         if (seekFlash != null) { delay(700); seekFlash = null }
     }
     var ended by remember { mutableStateOf(false) }
-    // v5: the dock's engine door — the per-file choice (null = Auto).
-    var dockEngine by remember(item.path) { mutableStateOf(chosenEngine(context, item.path)) }
     var subsOn by remember { mutableStateOf(settings.getBoolean("subtitles_on", true)) }
     var interactionTick by remember { mutableStateOf(0) }
     var pendingSeekMs by remember(item) { mutableStateOf(0L) }
@@ -371,25 +368,20 @@ internal fun VlcPlayerScreen(
                 buffering = false
                 status = "LibVLC can't play this file"
                 showControls = true
-                // 2.1.0 (audit N3): mirror the Media3 player's error
-                // path — a VLC error used to be a dead end here,
-                // while a Media3 error retries the file on VLC.
-                // Hand the file to the other engine the same way:
-                // MainActivity's onEngineFailed is guarded to once
-                // per file, so a file neither engine can play stays
-                // on this screen with the message above instead of
-                // ping-ponging between the two players.
-                onEngineFailed()
+                // 2.1.12: VLC is the only video engine — a file
+                // LibVLC cannot play stays on this screen with
+                // the message above. There is no other engine
+                // to hand it to any more.
             }
         }
     }
     // Patch 1.3.1: the engine can fail to start (LibVLC throws in its
     // constructor) — a throw here used to crash the app mid-composition
-    // (the 1.3.0 bug). A failed creation is now a null engine: the
-    // setup effect below calls onEngineFailed and MainActivity opens
-    // the same file on Media3 instead. All engine effects are
-    // unconditional hooks with a null guard inside, so the hook order
-    // never changes whether the engine exists or not.
+    // (the 1.3.0 bug). A failed creation is now a null engine.
+    // 2.1.12: there is no Media3 fallback any more — the error
+    // state at the bottom of this screen shows instead. All engine
+    // effects are unconditional hooks with a null guard inside, so
+    // the hook order never changes whether the engine exists or not.
     // 1.4.2 (guard-hole fix, from 1.3.3): mark the attempt BEFORE
     // constructing the engine. LibVLC() is a native call — a crash
     // there kills the process before any effect runs, so the setup
@@ -447,8 +439,8 @@ internal fun VlcPlayerScreen(
         // decoding mode go into the guard marker with the attempt.
         markVlcAttempt(context, item.path, hwDecMode)
         // 2.1.11: if the preload was disabled by crash protection,
-        // do not construct VLC at all — the setup effect below
-        // falls back to Media3 instead of crashing again.
+        // do not construct VLC at all — the error state below
+        // shows instead of crashing again.
         if (isPreloadDisabled(context)) {
             engineLoading = false
             return@LaunchedEffect
@@ -620,9 +612,10 @@ internal fun VlcPlayerScreen(
         vlcTracksStepDone = false
         val e = engine
         if (e == null) {
-            // The engine could not start — fall back to Media3.
+            // 2.1.12: the engine could not start — there is no
+            // Media3 fallback any more. Clear the attempt marker
+            // and return; the error state below shows instead.
             clearVlcAttempt(context)
-            onEngineFailed()
             return@LaunchedEffect
         }
         // 2.1.6 (B4): the setup calls (rate / volume / delays /
@@ -1013,9 +1006,10 @@ internal fun VlcPlayerScreen(
     // aspect modes above do the work, so no manual sizing is needed
     // here the way PlayerScreen does it.
 
-    // Patch 1.3.1: when the engine failed to start, show a brief note
-    // while the fallback switches to Media3 — the player UI below only
-    // exists when the engine exists (smart-cast inside the branch).
+    // Patch 1.3.1: when the engine failed to start, the error
+    // state at the bottom of this screen shows instead — the
+    // player UI below only exists when the engine exists
+    // (smart-cast inside the branch).
     val prevItem = if (queueIndex >= 0) queue.getOrNull(queueIndex - 1) else null
     if (engine != null) {
     Box(
@@ -1176,11 +1170,9 @@ internal fun VlcPlayerScreen(
                 else -> "A–B"
             },
             abActive = abA != null,
-            engineLabel = when (dockEngine) {
-                null, PlayerEngine.AUTO -> "Auto"
-                PlayerEngine.MEDIA3 -> "Media3"
-                PlayerEngine.VLC -> "VLC"
-            },
+            // 2.1.12: video is always VLC — the dock's engine label
+            // is fixed, and the engine button below is a no-op.
+            engineLabel = "VLC",
             onSeekTo = { ms ->
                 val t = SeekHelper.clampSeek(positionMs, ms - positionMs, durationMs)
                 runCatching { engine.player.setTime(t) }
@@ -1201,7 +1193,7 @@ internal fun VlcPlayerScreen(
             onSpeed = { sheet = "speed" },
             onAspect = { sheet = "aspect" },
             onAB = ::cycleAB,
-            onEngine = { sheet = "engine" },
+            onEngine = { /* 2.1.12: no engine to switch to */ },
             onInfo = { sheet = "info" },
             onPip = onEnterPip,
             onGear = { panel = "gear" },
@@ -1253,7 +1245,6 @@ internal fun VlcPlayerScreen(
                     "subs" -> "Subtitles"
                     "speed" -> "Playback speed"
                     "aspect" -> "Aspect ratio"
-                    "engine" -> "Engine"
                     else -> "Media information"
                 },
                 onClose = { sheet = null },
@@ -1359,26 +1350,6 @@ internal fun VlcPlayerScreen(
                                     aspectMode == mode
                                 ),
                                 onClick = { aspectMode = mode; sheet = null },
-                                focusRequester = if (i == 0) panelFocus else null
-                            )
-                        }
-                    }
-                    "engine" -> {
-                        listOf(
-                            Triple<PlayerEngine?, String, String>(null, "Auto", "Use the best engine for this file"),
-                            Triple(PlayerEngine.MEDIA3, "Media3", "The system player — smooth and efficient"),
-                            Triple(PlayerEngine.VLC, "VLC", "Plays almost anything, including odd codecs")
-                        ).forEachIndexed { i, (eng, label, sub) ->
-                            M3PlayerSheetRadioRow(
-                                option = M3PlayerSheetOption(
-                                    eng?.name ?: "auto", label, sub, dockEngine == eng
-                                ),
-                                onClick = {
-                                    dockEngine = eng
-                                    chooseEngine(context, item.path, eng)
-                                    onEngineDoor?.invoke(eng)
-                                    sheet = null
-                                },
                                 focusRequester = if (i == 0) panelFocus else null
                             )
                         }
@@ -1542,10 +1513,6 @@ internal fun VlcPlayerScreen(
                         runCatching { engine.player.setChapter(index) }
                         pokeControls()
                     },
-                    onSwitchEngine = {
-                        runCatching { saveResumePosition(context, item.path, positionMs, durationMs) }
-                        onSwitchEngine(positionMs)
-                    },
                     // 2.1.4: the per-file decoder mode, changeable from
                     // the gear. A change rebuilds the engine (new
                     // LibVLC options) — the file restarts in the new
@@ -1625,19 +1592,28 @@ internal fun VlcPlayerScreen(
         }
     }
     } else {
-        // 2.1.11: the engine is not ready. While it is still
-        // loading, say so — the old text ("Switching to the
-        // Media3 player…") would have been a lie, because the
-        // fallback only starts once loading has finished and
-        // failed. Once loading is done and the engine is still
-        // null, the engine could not start (LibVLC threw during
-        // creation) — a brief note while the fallback opens the
-        // same file on Media3.
+        // 2.1.12: the engine is not ready. While it is still
+        // loading, say so. Once loading is done and the engine
+        // is still null, LibVLC could not start — there is no
+        // Media3 fallback any more, so say so plainly and offer
+        // a way back instead of hanging on a switching screen.
         Box(Modifier.fillMaxSize().background(Color.Black), contentAlignment = Alignment.Center) {
-            Text(
-                if (engineLoading) "Preparing VLC…" else "Switching to the Media3 player…",
-                color = Color.White, fontSize = 20.sp
-            )
+            if (engineLoading) {
+                Text("Preparing VLC…", color = Color.White, fontSize = 20.sp)
+            } else {
+                val errorFocus = remember { FocusRequester() }
+                LaunchedEffect(Unit) { runCatching { errorFocus.requestFocus() } }
+                Column(horizontalAlignment = Alignment.CenterHorizontally) {
+                    Text("VLC could not start", color = Color.White, fontSize = 24.sp)
+                    Spacer(modifier = Modifier.height(12.dp))
+                    Text(
+                        "The player library did not start for this file.",
+                        color = Muted, fontSize = 18.sp
+                    )
+                    Spacer(modifier = Modifier.height(24.dp))
+                    TvButton("Back to library", Modifier.focusRequester(errorFocus)) { onExit() }
+                }
+            }
         }
     }
 }
