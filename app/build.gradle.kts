@@ -136,7 +136,7 @@ dependencies {
     // 2.1.17 (Jio R3): AndroidX Security Crypto — saved network
     // logins are stored encrypted (EncryptedSharedPreferences),
     // never in plain text.
-    implementation("androidx.security:security-crypto:1.0.0")
+    implementation("androidx.security:security-crypto:1.1.0")
     // Media3 / ExoPlayer — Batch 1 playback engine (Google Maven, verified 2026-11-22)
     implementation("androidx.media3:media3-exoplayer:1.11.1")
     implementation("androidx.media3:media3-ui:1.11.1")
