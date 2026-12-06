@@ -196,7 +196,7 @@ private fun PermissionRationaleScreen(onAllow: () -> Unit, onNotNow: () -> Unit)
  * rationale, HDR-probe hold, player / Now Playing, Settings
  * sub-pages, shell. */
 private enum class AppScreen {
-    ExitDialog, CrashGate, Rationale, Hold, Player, NowPlaying, Privacy, Licences, Shell
+    ExitDialog, CrashGate, Rationale, Hold, Player, NowPlaying, Privacy, Licences, Terms, Shell
 }
 
 /** The top-level transition (2.1.0, motion batch): the player
@@ -575,6 +575,7 @@ private fun PlayBoxApp() {
                     }
                 settingsPage == "privacy" -> AppScreen.Privacy
                 settingsPage == "licences" -> AppScreen.Licences
+                settingsPage == "terms" -> AppScreen.Terms
                 else -> AppScreen.Shell
             }
             // The exiting player/Now Playing content stays composed
@@ -719,6 +720,10 @@ private fun PlayBoxApp() {
                 // Patch 4 (Jio): open-source licences, opened from Settings → About.
                 M3LicencesScreen(onBack = { settingsPage = null })
                     }
+                    AppScreen.Terms -> {
+                // 2.1.17 (Jio R1): Terms and Conditions, opened from Settings → About.
+                M3TermsScreen(onBack = { settingsPage = null })
+                    }
                     AppScreen.Shell -> {
                 // 2.0.0: library modes map to tabs — "Music" opens
                 // Audio, everything else opens Video (folders and
@@ -790,6 +795,7 @@ private fun PlayBoxApp() {
                         Tab.Settings -> M3SettingsScreen(
                             onPrivacy = { settingsPage = "privacy" },
                             onLicences = { settingsPage = "licences" },
+                            onTerms = { settingsPage = "terms" },
                             theme = theme,
                             onThemeChange = { theme = it; saveThemePreset(context, it) },
                             themeSeedHex = themeSeedHex,
