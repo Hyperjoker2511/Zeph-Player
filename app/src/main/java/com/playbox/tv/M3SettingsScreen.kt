@@ -122,6 +122,8 @@ internal fun M3SettingsScreen(
     // Patch 4 (Jio): open the in-app Privacy Policy and Licences screens.
     onPrivacy: () -> Unit = {},
     onLicences: () -> Unit = {},
+    // 2.1.17 (Jio R1): open the in-app Terms and Conditions screen.
+    onTerms: () -> Unit = {},
     // v5 (1.9.0): the theme choice — preset + custom seed. MainActivity
     // holds it in state so changing it re-renders the whole app.
     theme: String = ThemePresetViolet,
@@ -175,7 +177,8 @@ internal fun M3SettingsScreen(
                             themeDarkMode = themeDarkMode,
                             onThemeDarkChange = onThemeDarkChange,
                             onPrivacy = onPrivacy,
-                            onLicences = onLicences
+                            onLicences = onLicences,
+                            onTerms = onTerms
                         )
                     }
                 }
@@ -201,7 +204,8 @@ internal fun M3SettingsScreen(
                         themeDarkMode = themeDarkMode,
                         onThemeDarkChange = onThemeDarkChange,
                         onPrivacy = onPrivacy,
-                        onLicences = onLicences
+                        onLicences = onLicences,
+                        onTerms = onTerms
                     )
                 }
             }
@@ -282,7 +286,8 @@ private fun CategoryPanel(
     themeDarkMode: Boolean,
     onThemeDarkChange: (Boolean) -> Unit,
     onPrivacy: () -> Unit,
-    onLicences: () -> Unit
+    onLicences: () -> Unit,
+    onTerms: () -> Unit
 ) {
     // 2.1.0 (motion batch, audit MOT-7): category swaps use the
     // one sequenced fade-through, like every other screen-level
@@ -313,7 +318,7 @@ private fun CategoryPanel(
             SettingsCategory.Video -> VideoPanel()
             SettingsCategory.Audio -> AudioPanel()
             SettingsCategory.Subtitles -> SubtitlesPanel()
-            SettingsCategory.About -> AboutPanel(onPrivacy = onPrivacy, onLicences = onLicences)
+            SettingsCategory.About -> AboutPanel(onPrivacy = onPrivacy, onLicences = onLicences, onTerms = onTerms)
         }
     }
 }
@@ -971,7 +976,8 @@ private fun SubtitlesPanel() {
 @Composable
 private fun AboutPanel(
     onPrivacy: () -> Unit,
-    onLicences: () -> Unit
+    onLicences: () -> Unit,
+    onTerms: () -> Unit
 ) {
     val context = LocalContext.current
     LazyColumn(modifier = Modifier.fillMaxSize()) {
@@ -1015,6 +1021,7 @@ private fun AboutPanel(
             Spacer(modifier = Modifier.height(20.dp))
             Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
                 ZephTonalButton(text = "Privacy policy", onClick = onPrivacy)
+                ZephTonalButton(text = "Terms and conditions", onClick = onTerms)
                 ZephTonalButton(text = "Open-source licences", onClick = onLicences)
             }
             Spacer(modifier = Modifier.height(12.dp))
