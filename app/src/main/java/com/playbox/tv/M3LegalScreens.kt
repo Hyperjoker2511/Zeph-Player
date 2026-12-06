@@ -59,7 +59,7 @@ internal val OssLibraries = listOf(
         "BSD-style licence — JCraft / mwiede"
     ),
     OssLibrary(
-        "AndroidX Security Crypto 1.0.0", "Encrypted storage for saved network logins.",
+        "AndroidX Security Crypto 1.1.0", "Encrypted storage for saved network logins.",
         "Apache License 2.0 — Google"
     ),
     OssLibrary(
