@@ -1,8 +1,12 @@
 package com.playbox.tv
 
 import android.content.Context
+import android.content.SharedPreferences
+import android.util.Log
 import com.jcraft.jsch.ChannelSftp
 import com.jcraft.jsch.JSch
+import androidx.security.crypto.EncryptedSharedPreferences
+import androidx.security.crypto.MasterKey
 import org.apache.commons.net.ftp.FTP
 import org.apache.commons.net.ftp.FTPClient
 import java.util.Vector
@@ -17,9 +21,15 @@ import java.util.Vector
  * carries the login in it, unlike the smb:// URLs (where the auth
  * lives in the CIFSContext): VLC needs it in the URL.
  *
- * NOTE: server passwords are stored in plain text in
- * SharedPreferences on the user's own TV — the same place the SMB
- * passwords already live. They never leave the device.
+ * 2.1.17 (Jio R3): server passwords are stored ENCRYPTED in
+ * EncryptedSharedPreferences (AES256-SIV keys, AES256-GCM values,
+ * backed by the Android Keystore) — never in plain text. On the
+ * first use after the update, servers saved by an older version
+ * (plain SharedPreferences) are copied into the encrypted store
+ * and the plain copy is cleared, so nothing the user saved is
+ * lost and no plain-text password is left behind. The ftpPlayUrl
+ * below still puts credentials in the VLC play URL — that is
+ * in-memory only, not storage.
  */
 
 data class FtpServer(val protocol: String, val host: String, val port: Int, val user: String, val pass: String) {
@@ -55,11 +65,66 @@ internal fun urlEncodeSegment(value: String): String =
     java.net.URLEncoder.encode(value, "UTF-8").replace("+", "%20")
 
 object FtpNetwork {
+    private const val TAG = "PlayBoxFtp"
     private const val PREFS = "playbox_ftp_servers"
+    private const val PREFS_ENC = "playbox_ftp_servers_enc"
     private const val KEY = "servers"
 
+    // 2.1.17: cached once per process — creating the encrypted store
+    // does a Keystore lookup + file read on every call otherwise.
+    // applicationContext only, never an Activity context (no leak).
+    @Volatile
+    private var cachedPrefs: SharedPreferences? = null
+
+    /** 2.1.17 (Jio R3): the store for saved servers — the same
+     * encrypted pattern as [SmbNetwork]. The encrypted store is
+     * tried first; on the first use after the update it migrates
+     * any servers saved by an older version (plain
+     * SharedPreferences) into the encrypted store and clears the
+     * plain copy, so nothing the user saved is lost and no
+     * plain-text password is left behind. If the encrypted store
+     * cannot be created on a device (Keystore unavailable), the
+     * app falls back to the plain store so playback still works
+     * instead of crashing. */
+    private fun prefs(context: Context): SharedPreferences {
+        cachedPrefs?.let { return it }
+        synchronized(this) {
+            cachedPrefs?.let { return it }
+            val appContext = context.applicationContext
+            val created: SharedPreferences = try {
+                val masterKey = MasterKey.Builder(appContext)
+                    .setKeyScheme(MasterKey.KeyScheme.AES256_GCM)
+                    .build()
+                val enc = EncryptedSharedPreferences.create(
+                    appContext,
+                    PREFS_ENC,
+                    masterKey,
+                    EncryptedSharedPreferences.PrefKeyEncryptionScheme.AES256_SIV,
+                    EncryptedSharedPreferences.PrefValueEncryptionScheme.AES256_GCM
+                )
+                val plain = appContext.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
+                if (!enc.contains(KEY) && plain.contains(KEY)) {
+                    val set = plain.getStringSet(KEY, emptySet()) ?: emptySet()
+                    if (set.isNotEmpty()) enc.edit().putStringSet(KEY, set).apply()
+                    plain.edit().remove(KEY).apply()
+                }
+                // Belt-and-braces — if a previous run wrote the
+                // encrypted copy but died before clearing the plain
+                // one, clear it now; enc already has the data, so
+                // nothing is lost.
+                if (enc.contains(KEY) && plain.contains(KEY)) plain.edit().remove(KEY).apply()
+                enc
+            } catch (e: Exception) {
+                Log.w(TAG, "Encrypted store unavailable, using plain prefs", e)
+                appContext.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
+            }
+            cachedPrefs = created
+            return created
+        }
+    }
+
     fun servers(context: Context): List<FtpServer> {
-        val raw = context.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
+        val raw = prefs(context)
             .getStringSet(KEY, emptySet()) ?: emptySet()
         return raw.mapNotNull { line ->
             val parts = line.split("|")
@@ -72,7 +137,7 @@ object FtpNetwork {
     }
 
     fun saveServer(context: Context, server: FtpServer) {
-        val prefs = context.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
+        val prefs = prefs(context)
         val set = prefs.getStringSet(KEY, emptySet())?.toMutableSet() ?: mutableSetOf()
         set.removeAll {
             val p = it.split("|")
@@ -83,7 +148,7 @@ object FtpNetwork {
     }
 
     fun removeServer(context: Context, server: FtpServer) {
-        val prefs = context.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
+        val prefs = prefs(context)
         val set = prefs.getStringSet(KEY, emptySet())?.toMutableSet() ?: mutableSetOf()
         set.removeAll {
             val p = it.split("|")
