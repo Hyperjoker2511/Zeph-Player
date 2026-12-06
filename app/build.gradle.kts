@@ -24,8 +24,8 @@ android {
         applicationId = "com.playbox.tv"
         minSdk = 26
         targetSdk = 36
-        versionCode = 57
-        versionName = "2.1.16"
+        versionCode = 58
+        versionName = "2.1.17"
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
     }
 
@@ -133,6 +133,10 @@ dependencies {
     implementation("androidx.lifecycle:lifecycle-runtime-compose:2.11.1")
     // DocumentFile — SAF folder browsing (Batch 1.2)
     implementation("androidx.documentfile:documentfile:1.1.0")
+    // 2.1.17 (Jio R3): AndroidX Security Crypto — saved network
+    // logins are stored encrypted (EncryptedSharedPreferences),
+    // never in plain text.
+    implementation("androidx.security:security-crypto:1.0.0")
     // Media3 / ExoPlayer — Batch 1 playback engine (Google Maven, verified 2026-11-22)
     implementation("androidx.media3:media3-exoplayer:1.11.1")
     implementation("androidx.media3:media3-ui:1.11.1")
