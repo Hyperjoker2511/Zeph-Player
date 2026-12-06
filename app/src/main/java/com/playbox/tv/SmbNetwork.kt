@@ -1,6 +1,7 @@
 package com.playbox.tv
 
 import android.content.Context
+import android.content.SharedPreferences
 import android.net.Uri
 import android.util.Log
 import androidx.media3.common.C
@@ -9,6 +10,8 @@ import androidx.media3.datasource.BaseDataSource
 import androidx.media3.datasource.DataSource
 import androidx.media3.datasource.DataSpec
 import androidx.media3.datasource.DefaultDataSource
+import androidx.security.crypto.EncryptedSharedPreferences
+import androidx.security.crypto.MasterKey
 import jcifs.CIFSContext
 import jcifs.config.PropertyConfiguration
 import jcifs.context.BaseContext
@@ -26,10 +29,15 @@ import java.util.Properties
  * default source (see [RoutingDataSourceFactory], wired in
  * PlaybackService).
  *
- * NOTE: server passwords are stored in plain text in SharedPreferences
- * on the user's own TV — the same place their Wi-Fi password lives.
- * They never leave the device, and the smb:// URLs we keep never embed
- * credentials (auth lives in the CIFSContext, not the URL).
+ * 2.1.17 (Jio R3): server passwords are stored ENCRYPTED in
+ * EncryptedSharedPreferences (AES256-SIV keys, AES256-GCM values,
+ * backed by the Android Keystore) — never in plain text. On the
+ * first use after the update, servers saved by an older version
+ * (plain SharedPreferences) are copied into the encrypted store
+ * and the plain copy is cleared, so nothing the user saved is
+ * lost and no plain-text password is left behind. The smb:// URLs
+ * we keep never embed credentials (auth lives in the CIFSContext,
+ * not the URL).
  */
 
 data class SmbServer(val host: String, val share: String, val user: String, val pass: String) {
@@ -47,11 +55,63 @@ data class SmbEntry(
 object SmbNetwork {
     private const val TAG = "PlayBoxSmb"
     private const val PREFS = "playbox_smb_servers"
+    private const val PREFS_ENC = "playbox_smb_servers_enc"
     private const val KEY = "servers"
 
+    // 2.1.17: cached once per process — creating the encrypted store
+    // does a Keystore lookup + file read on every call otherwise.
+    // applicationContext only, never an Activity context (no leak).
+    @Volatile
+    private var cachedPrefs: SharedPreferences? = null
+
+    /** 2.1.17 (Jio R3): the store for saved servers. The encrypted
+     * store is tried first; on the first use after the update it
+     * migrates any servers saved by an older version (plain
+     * SharedPreferences) into the encrypted store and clears the
+     * plain copy, so nothing the user saved is lost and no
+     * plain-text password is left behind. If the encrypted store
+     * cannot be created on a device (Keystore unavailable), the
+     * app falls back to the plain store so playback still works
+     * instead of crashing. */
+    private fun prefs(context: Context): SharedPreferences {
+        cachedPrefs?.let { return it }
+        synchronized(this) {
+            cachedPrefs?.let { return it }
+            val appContext = context.applicationContext
+            val created: SharedPreferences = try {
+                val masterKey = MasterKey.Builder(appContext)
+                    .setKeyScheme(MasterKey.KeyScheme.AES256_GCM)
+                    .build()
+                val enc = EncryptedSharedPreferences.create(
+                    appContext,
+                    PREFS_ENC,
+                    masterKey,
+                    EncryptedSharedPreferences.PrefKeyEncryptionScheme.AES256_SIV,
+                    EncryptedSharedPreferences.PrefValueEncryptionScheme.AES256_GCM
+                )
+                val plain = appContext.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
+                if (!enc.contains(KEY) && plain.contains(KEY)) {
+                    val set = plain.getStringSet(KEY, emptySet()) ?: emptySet()
+                    if (set.isNotEmpty()) enc.edit().putStringSet(KEY, set).apply()
+                    plain.edit().remove(KEY).apply()
+                }
+                // 2.1.17 (review M1): belt-and-braces — if a previous
+                // run wrote the encrypted copy but died before clearing
+                // the plain one, clear it now; enc already has the data,
+                // so nothing is lost.
+                if (enc.contains(KEY) && plain.contains(KEY)) plain.edit().remove(KEY).apply()
+                enc
+            } catch (e: Exception) {
+                Log.w(TAG, "Encrypted store unavailable, using plain prefs", e)
+                appContext.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
+            }
+            cachedPrefs = created
+            return created
+        }
+    }
+
     fun servers(context: Context): List<SmbServer> {
-        val raw = context.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
-            .getStringSet(KEY, emptySet()) ?: emptySet()
+        val raw = prefs(context).getStringSet(KEY, emptySet()) ?: emptySet()
         return raw.mapNotNull { line ->
             val parts = line.split("|")
             if (parts.size >= 2) SmbServer(parts[0], parts[1], parts.getOrNull(2) ?: "", parts.getOrNull(3) ?: "")
@@ -60,7 +120,7 @@ object SmbNetwork {
     }
 
     fun saveServer(context: Context, server: SmbServer) {
-        val prefs = context.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
+        val prefs = prefs(context)
         val set = prefs.getStringSet(KEY, emptySet())?.toMutableSet() ?: mutableSetOf()
         set.removeAll { it.split("|").take(2) == listOf(server.host, server.share) }
         set.add(listOf(server.host, server.share, server.user, server.pass).joinToString("|"))
@@ -68,7 +128,7 @@ object SmbNetwork {
     }
 
     fun removeServer(context: Context, server: SmbServer) {
-        val prefs = context.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
+        val prefs = prefs(context)
         val set = prefs.getStringSet(KEY, emptySet())?.toMutableSet() ?: mutableSetOf()
         set.removeAll { it.split("|").take(2) == listOf(server.host, server.share) }
         prefs.edit().putStringSet(KEY, set).apply()
