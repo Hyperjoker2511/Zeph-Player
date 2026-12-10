@@ -370,12 +370,17 @@ private fun DesignRailContent(
         Spacer(modifier = Modifier.height(12.dp))
         // The six items, vertically centred; the area scrolls when
         // the screen is too short for all of them.
+        // 2.1.18: the focus ring is drawn 7dp outside the rail
+        // item (4dp offset + 6dp stroke), so the first (Home) and
+        // last (Settings) items had their rings clipped by the
+        // scroll container's top/bottom edge. 10dp of padding
+        // inside the scroll gives the ring room.
         Box(
             modifier = Modifier.weight(1f).fillMaxWidth(),
             contentAlignment = Alignment.Center
         ) {
             Column(
-                modifier = Modifier.verticalScroll(rememberScrollState()),
+                modifier = Modifier.verticalScroll(rememberScrollState()).padding(vertical = 10.dp),
                 horizontalAlignment = Alignment.CenterHorizontally,
                 verticalArrangement = Arrangement.spacedBy(12.dp)
             ) {
