@@ -34,32 +34,17 @@ Everything runs on Material 3 motion — fade-through screen changes, rising car
 
 ## Screenshots
 
-![Home](docs/images/m3/home.png)
+![Home](docs/images/real-home.png)
 **Home** — greeting, hero carousel, Continue watching and quick actions.
 
-![Video library](docs/images/m3/video.png)
-**Video** — grid/list, filters and sorts, progress on every card.
-
-![Music](docs/images/m3/music.png)
-**Music** — songs, albums and artists, with a live equalizer on the song playing.
-
-![Browse](docs/images/m3/browse.png)
+![Browse](docs/images/real-browse.png)
 **Browse** — local storage, USB drives and network servers in one folder view.
 
-![Playlists](docs/images/m3/playlists.png)
-**Playlists** — cover collages, total time, play and shuffle.
+![Audio](docs/images/real-audio.png)
+**Audio** — songs, albums and artists.
 
-![Search](docs/images/m3/search.png)
-**Search** — videos, songs, albums and artists; trending suggestions and the on-screen keyboard.
-
-![Settings](docs/images/m3/settings.png)
-**Settings** — two-pane settings and themes.
-
-![Player](docs/images/m3/player.png)
-**Player** — full-screen video, transport, subtitles, audio tracks and VLC settings.
-
-![Now Playing](docs/images/m3/now-playing.png)
-**Now Playing** — live visualizer, sleep timer, queue, repeat and shuffle.
+![Settings](docs/images/real-settings.png)
+**Settings** — themes, dynamic colour and seed colours.
 
 ## Install
 
