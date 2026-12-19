@@ -2,7 +2,8 @@ package com.playbox.tv
 
 import android.content.Context
 import androidx.compose.foundation.background
-import androidx.compose.foundation.clickable
+import androidx.compose.foundation.ExperimentalFoundationApi
+import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.interaction.collectIsFocusedAsState
 import androidx.compose.foundation.layout.Arrangement
@@ -88,7 +89,9 @@ internal fun M3VideoScreen(
             }
         )
     }
-    val shown = remember(videos, filter, sort, resume, query) {
+    var upNext by remember { mutableStateOf(LibraryStores.upNextPaths(context)) }
+    var queueNote by remember { mutableStateOf<String?>(null) }
+    val shown = remember(videos, filter, sort, resume, query, upNext) {
         val filtered = videos.filter { item ->
             val matchesQuery = query.isBlank() ||
                 item.displayTitle.contains(query, ignoreCase = true) ||
@@ -98,11 +101,17 @@ internal fun M3VideoScreen(
             when (filter) {
                 "progress" -> p > 0.01f && p < 0.99f
                 "unwatched" -> p < 0.01f
+                "series" -> item.meta.episodeLabel != null
+                "upnext" -> upNext.contains(storageKeyFor(item.path))
                 else -> true
             }
         }
+        if (filter == "series") return@remember sortEpisodes(filtered)
+        if (filter == "upnext") return@remember filtered.sortedBy {
+            upNext.indexOf(storageKeyFor(it.path))
+        }
         when (sort) {
-            "title" -> filtered.sortedBy { it.name.lowercase() }
+            "title" -> filtered.sortedBy { it.displayTitle.lowercase() }
             "length" -> filtered.sortedByDescending { it.durationMs }
             else -> filtered.sortedByDescending { it.dateAddedSec }
         }
@@ -184,6 +193,12 @@ internal fun M3VideoScreen(
                 ZephTextChip("Unwatched", selected = filter == "unwatched", onClick = { filter = "unwatched" })
             }
             item {
+                ZephTextChip("Series", selected = filter == "series", onClick = { filter = "series" })
+            }
+            item {
+                ZephTextChip("Up Next", selected = filter == "upnext", onClick = { filter = "upnext" })
+            }
+            item {
                 Box(
                     modifier = Modifier.height(32.dp).padding(horizontal = 4.dp),
                     contentAlignment = Alignment.Center
@@ -218,7 +233,14 @@ internal fun M3VideoScreen(
                 ZephTextChip("Longest", selected = sort == "length", onClick = { sort = "length" })
             }
         }
-        Spacer(modifier = Modifier.height(12.dp))
+        Spacer(modifier = Modifier.height(8.dp))
+        Text(
+            queueNote ?: "Long-press a video to add or remove it from Up Next",
+            style = MaterialTheme.typography.bodySmall,
+            color = MaterialTheme.colorScheme.onSurfaceVariant,
+            maxLines = 1, overflow = TextOverflow.Ellipsis
+        )
+        Spacer(modifier = Modifier.height(8.dp))
         BoxWithConstraints(modifier = Modifier.weight(1f).fillMaxWidth()) {
             val cols = if (maxWidth >= 700.dp) 4 else 2
             // The design re-mounts the grid on filter/sort change
@@ -253,6 +275,12 @@ internal fun M3VideoScreen(
                                         progress = resumeFractionOf(item, resume),
                                         index = rowIndex * cols + colIndex,
                                         onOpen = { onOpen(item, shown) },
+                                        onLongClick = {
+                                            val added = LibraryStores.toggleUpNext(context, item.path)
+                                            upNext = LibraryStores.upNextPaths(context)
+                                            queueNote = if (added) "Added to Up Next: ${item.displayTitle}"
+                                                else "Removed from Up Next: ${item.displayTitle}"
+                                        },
                                         modifier = Modifier.weight(1f)
                                     )
                                 }
@@ -268,7 +296,13 @@ internal fun M3VideoScreen(
                                 item = item,
                                 progress = resumeFractionOf(item, resume),
                                 index = shown.indexOf(item),
-                                onOpen = { onOpen(item, shown) }
+                                onOpen = { onOpen(item, shown) },
+                                onLongClick = {
+                                    val added = LibraryStores.toggleUpNext(context, item.path)
+                                    upNext = LibraryStores.upNextPaths(context)
+                                    queueNote = if (added) "Added to Up Next: ${item.displayTitle}"
+                                        else "Removed from Up Next: ${item.displayTitle}"
+                                }
                             )
                             Spacer(modifier = Modifier.height(4.dp))
                         }
@@ -289,11 +323,13 @@ private fun resumeFractionOf(item: VideoItem, resume: Map<String, Long>): Float 
  * meta, and a trailing duration + progress column (96dp). A
  * ListItem: 28dp radius (rounded-xl), lift-sm focus (1.03). */
 @Composable
+@OptIn(ExperimentalFoundationApi::class)
 private fun M3VideoListRow(
     item: VideoItem,
     progress: Float,
     index: Int,
-    onOpen: () -> Unit
+    onOpen: () -> Unit,
+    onLongClick: () -> Unit = {}
 ) {
     val interaction = remember { MutableInteractionSource() }
     Row(
@@ -302,7 +338,10 @@ private fun M3VideoListRow(
             .heightIn(min = 72.dp)
             .clip(RoundedCornerShape(28.dp))
             .zephFocus(interaction, focusScale = 1.03f, cornerRadius = 28.dp)
-            .clickable(interactionSource = interaction, indication = null) { onOpen() }
+            .combinedClickable(
+                interactionSource = interaction, indication = null,
+                onClick = onOpen, onLongClick = onLongClick
+            )
             .padding(horizontal = 16.dp, vertical = 8.dp)
             .riseIn(minOf(index, 10) * 35),
         verticalAlignment = Alignment.CenterVertically
@@ -333,18 +372,18 @@ private fun M3VideoListRow(
         Spacer(modifier = Modifier.width(16.dp))
         Column(modifier = Modifier.weight(1f)) {
             Text(
-                item.name,
+                item.displayTitle,
                 style = MaterialTheme.typography.bodyLarge,
                 color = MaterialTheme.colorScheme.onSurface,
                 maxLines = 1,
                 overflow = TextOverflow.Ellipsis
             )
             Text(
-                listOf(
+                (item.meta.badges + listOf(
                     if (item.durationMs > 0L) TimeFormatter.format(item.durationMs) else "",
                     containerOf(item),
                     formatSize(item.sizeBytes)
-                ).filter { it.isNotBlank() }.joinToString("  ·  "),
+                )).filter { it.isNotBlank() }.joinToString("  ·  "),
                 style = MaterialTheme.typography.bodyMedium,
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
                 maxLines = 1,
