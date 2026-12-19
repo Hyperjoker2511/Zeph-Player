@@ -129,6 +129,26 @@ object LibraryStores {
         prefs.edit().putLong(storageKeyFor(path), System.currentTimeMillis()).apply()
     }
 
+    // 2.2.0: Add to Up Next — ordered queue of storage keys.
+    private const val KEY_UP_NEXT = "up_next"
+    fun upNextPaths(context: Context): List<String> {
+        val raw = context.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
+            .getString(KEY_UP_NEXT, null) ?: return emptyList()
+        return parsePlaylistItems(raw).map { storageKeyFor(it) }.distinct()
+    }
+    fun isInUpNext(context: Context, path: String): Boolean =
+        upNextPaths(context).contains(storageKeyFor(path))
+    /** Toggles queue membership; returns true when now queued. */
+    fun toggleUpNext(context: Context, path: String): Boolean {
+        val key = storageKeyFor(path)
+        val items = upNextPaths(context)
+        val now = key !in items
+        val next = if (now) items + key else items - key
+        context.getSharedPreferences(PREFS, Context.MODE_PRIVATE).edit()
+            .putString(KEY_UP_NEXT, encodePlaylistItems(next)).apply()
+        return now
+    }
+
     fun recentPaths(context: Context): List<String> {
         val prefs = context.getSharedPreferences(RECENT_PREFS, Context.MODE_PRIVATE)
         return prefs.all.filterValues { it is Long }
