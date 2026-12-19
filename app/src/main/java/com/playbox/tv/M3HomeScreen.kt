@@ -7,12 +7,16 @@ import android.os.StatFs
 import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.core.animateDpAsState
 import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.animation.core.Spring
+import androidx.compose.animation.core.spring
 import androidx.compose.animation.core.tween
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
 import androidx.compose.animation.togetherWith
 import androidx.compose.foundation.background
+import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.interaction.collectIsFocusedAsState
 import androidx.compose.foundation.layout.Arrangement
@@ -141,12 +145,15 @@ internal fun M3HomeScreen(
     // relative order after the timestamped ones. (The hero below
     // still picks its rotation by progress — its own rule.)
     val watchTimes = remember { resumeTimes(context) }
-    val continueWatching = videos.filter { resume.containsKey(storageKeyFor(it.path)) }
+    val continueWatching = videos.distinctBy { storageKeyFor(it.path) }.filter { resume.containsKey(storageKeyFor(it.path)) }
         .sortedByDescending { watchTimes[storageKeyFor(it.path)] ?: 0L }
     val all = videos + audio
     // Featured: the top 3 resume items by progress — the hero rotates
     // through these; with nothing in progress the newest video leads.
     val featured = continueWatching.sortedByDescending { fractionOf(it) }.take(3)
+    val continueRow = continueWatching.filter { item ->
+        featured.none { storageKeyFor(it.path) == storageKeyFor(item.path) }
+    }
     var heroI by remember { mutableStateOf(0) }
     val heroItem: VideoItem? = if (featured.isNotEmpty()) featured[heroI % featured.size]
     else videos.maxByOrNull { it.dateAddedSec } ?: audio.maxByOrNull { it.dateAddedSec }
@@ -189,7 +196,7 @@ internal fun M3HomeScreen(
     }
     // 2.1.14: the "Hardware decoding" chip is gone with the
     // automatic decoder — there is no mode to show or pick.
-    val newVideos = videos.filter { (resume[storageKeyFor(it.path)] ?: 0L) <= 0L }
+    val newVideos = videos.distinctBy { storageKeyFor(it.path) }.filter { (resume[storageKeyFor(it.path)] ?: 0L) <= 0L }
         .sortedByDescending { it.dateAddedSec }
     // Albums: Zeph's audio list is flat — group by parent folder, the
     // way a local library groups tracks into albums.
@@ -424,7 +431,7 @@ internal fun M3HomeScreen(
                 }
 
                 // Continue watching.
-                if (continueWatching.isNotEmpty()) {
+                if (continueRow.isNotEmpty()) {
                     item {
                         M3HomeSectionHeader(
                             title = "Continue watching",
@@ -441,11 +448,11 @@ internal fun M3HomeScreen(
                             contentPadding = PaddingValues(end = 24.dp),
                             modifier = Modifier.fillMaxWidth()
                         ) {
-                            items(continueWatching, key = { it.path }) { item ->
+                            items(continueRow, key = { it.path }) { item ->
                                 M3VideoCard(
                                     item = item,
                                     progress = fractionOf(item),
-                                    index = continueWatching.indexOf(item),
+                                    index = continueRow.indexOf(item),
                                     onOpen = { onOpen(item, all) },
                                     modifier = Modifier.width(212.dp)
                                 )
@@ -846,12 +853,14 @@ private fun M3HomeSectionHeader(
  * Home row, a column weight in the Video grid). No HDR badge —
  * there is no per-file HDR flag until playback. */
 @Composable
+@OptIn(ExperimentalFoundationApi::class)
 internal fun M3VideoCard(
     item: VideoItem,
     progress: Float,
     index: Int,
     onOpen: () -> Unit,
-    modifier: Modifier = Modifier
+    modifier: Modifier = Modifier,
+    onLongClick: () -> Unit = {}
 ) {
     val interaction = remember { MutableInteractionSource() }
     val focused by interaction.collectIsFocusedAsState()
@@ -870,7 +879,8 @@ internal fun M3VideoCard(
     )
     val playScale by animateFloatAsState(
         if (focused) 1f else 0.75f,
-        tween(300, easing = Motion.Emphasized), label = "homeCardPlayScale"
+        spring(dampingRatio = Spring.DampingRatioMediumBouncy, stiffness = Spring.StiffnessMediumLow),
+        label = "homeCardPlayScale"
     )
     Box(
         modifier = modifier
@@ -878,7 +888,10 @@ internal fun M3VideoCard(
             // are visibly rounder than the old 16dp.
             .clip(RoundedCornerShape(24.dp))
             .zephFocus(interaction, cornerRadius = 24.dp)
-            .clickable(interactionSource = interaction, indication = null) { onOpen() }
+            .combinedClickable(
+                interactionSource = interaction, indication = null,
+                onClick = onOpen, onLongClick = onLongClick
+            )
             .riseIn(minOf(index, 8) * 45)
     ) {
         Column {
@@ -965,10 +978,10 @@ internal fun M3VideoCard(
                     overflow = TextOverflow.Ellipsis
                 )
                 Text(
-                    listOf(
+                    (item.meta.badges + listOf(
                         if (item.isVideo) TimeFormatter.format(item.durationMs) else "Audio",
                         formatSize(item.sizeBytes)
-                    ).filter { it.isNotBlank() }.joinToString("  ·  "),
+                    )).filter { it.isNotBlank() }.joinToString("  ·  "),
                     style = MaterialTheme.typography.bodySmall,
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                     maxLines = 1,
