@@ -57,6 +57,24 @@ class PlaybackLogicTest {
         assertEquals("text/vtt", SubtitleFinder.subtitleMimeType(File("a.vtt")))
     }
 
+    @Test fun mediaMetaParsesQualityAndEpisode() {
+        val m = parseMediaMeta("My.Show.S02E03.2024.1080p.HDR.HEVC.mkv")
+        assertEquals("S02 E03", m.episodeLabel)
+        assertEquals("1080p", m.quality)
+        assertTrue(m.hdr)
+        assertEquals("HEVC", m.codec)
+        assertEquals("My Show", m.seriesTitle)
+    }
+
+    @Test fun episodesSortInOrder() {
+        val items = listOf(
+            VideoItem("/b.mkv", "Show.S01E02.720p.mkv"),
+            VideoItem("/a.mkv", "Show.S01E01.720p.mkv"),
+            VideoItem("/c.mkv", "Movie.2024.1080p.mkv")
+        )
+        assertEquals(listOf("/a.mkv", "/b.mkv"), sortEpisodes(items).map { it.path })
+    }
+
     @Test fun resumeRules() {
         assertTrue(ResumeStore.shouldResume(60_000L, 600_000L))
         assertFalse(ResumeStore.shouldResume(2_000L, 600_000L))
