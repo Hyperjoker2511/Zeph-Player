@@ -121,7 +121,75 @@ data class VideoItem(
     /** 2.0.3: the clean title for display ("Avengers Endgame"),
      * not the raw file name. */
     val displayTitle: String get() = cleanDisplayTitle(name)
+    val meta: MediaMeta get() = parseMediaMeta(name)
 }
+
+/** 2.2.0: local filename metadata — no network, no file path
+ * leaves the device. Real artwork still comes from the file
+ * thumbnail; this only reads year/quality/episode tags already
+ * present in the name so cards can show useful badges and
+ * episodes can group in order. */
+data class MediaMeta(
+    val year: String? = null,
+    val quality: String? = null,
+    val hdr: Boolean = false,
+    val codec: String? = null,
+    val season: Int? = null,
+    val episode: Int? = null,
+    val seriesTitle: String? = null
+) {
+    val episodeLabel: String? get() =
+        if (season != null && episode != null) "S%02d E%02d".format(season, episode) else null
+    val badges: List<String> get() = listOfNotNull(
+        episodeLabel, year, quality, if (hdr) "HDR" else null, codec
+    )
+}
+
+internal fun parseMediaMeta(rawName: String): MediaMeta {
+    val spaced = rawName.substringBeforeLast('.', rawName)
+        .replace('.', ' ').replace('_', ' ').replace('-', ' ')
+    val lower = spaced.lowercase()
+    val ep = Regex("""\bs(\d{1,2})\s*e(\d{1,3})\b""").find(lower)
+        ?: Regex("""\b(\d{1,2})x(\d{1,3})\b""").find(lower)
+    val year = Regex("""\b(19|20)\d{2}\b""").findAll(spaced)
+        .map { it.value }.lastOrNull()
+    val quality = when {
+        Regex("""\b(2160p|4k)\b""").containsMatchIn(lower) -> "4K"
+        Regex("""\b1440p\b""").containsMatchIn(lower) -> "1440p"
+        Regex("""\b1080p\b""").containsMatchIn(lower) -> "1080p"
+        Regex("""\b720p\b""").containsMatchIn(lower) -> "720p"
+        Regex("""\b480p\b""").containsMatchIn(lower) -> "480p"
+        else -> null
+    }
+    val codec = when {
+        Regex("""\b(hevc|x265|h265)\b""").containsMatchIn(lower) -> "HEVC"
+        Regex("""\b(av1)\b""").containsMatchIn(lower) -> "AV1"
+        Regex("""\b(x264|h264)\b""").containsMatchIn(lower) -> "H.264"
+        else -> null
+    }
+    val seriesTitle = ep?.let {
+        cleanDisplayTitle(spaced.substring(0, it.range.first).trim() + ".mkv")
+            .takeIf { t -> t.isNotBlank() }
+    }
+    return MediaMeta(
+        year = year, quality = quality,
+        hdr = Regex("""\b(hdr10plus|hdr10|hdr|dolby vision)\b""").containsMatchIn(lower),
+        codec = codec,
+        season = ep?.groupValues?.get(1)?.toIntOrNull(),
+        episode = ep?.groupValues?.get(2)?.toIntOrNull(),
+        seriesTitle = seriesTitle
+    )
+}
+
+/** Episodes grouped by series, then season/episode order. */
+internal fun sortEpisodes(items: List<VideoItem>): List<VideoItem> =
+    items.filter { it.meta.episodeLabel != null }.sortedWith(
+        compareBy<VideoItem> { (it.meta.seriesTitle ?: it.displayTitle).lowercase() }
+            .thenBy { it.meta.season ?: 0 }
+            .thenBy { it.meta.episode ?: 0 }
+            .thenBy { it.name.lowercase() }
+    )
+
 
 /** 2.0.3: a clean display title from a raw file name.
  * The library stores the raw file name ("Avengers.Endgame.
